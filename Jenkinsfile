@@ -42,7 +42,7 @@ pipeline {
 
         stage('Archive Build') {
             steps {
-                archiveArtifacts artifacts: 'frontend/build/**', fingerprint: true
+                archiveArtifacts artifacts: 'frontend/dist/**', fingerprint: true
             }
         }
     }
