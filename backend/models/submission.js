@@ -10,6 +10,7 @@ const submissionSchema = new mongoose.Schema({
   codeHash:     { type: String, default: null, index: true },
   score:        { type: Number, required: true },
   result:       { type: String, enum: ['Accepted', 'Wrong Answer', 'Runtime Error', 'Time Limit Exceeded', 'Compilation Error', 'Pending', 'Judging'], default: 'Pending' },
+  detail:       { type: String, default: null },
   time:         { type: Number },
   memory:       { type: Number },
 }, { timestamps: { createdAt: 'submittedAt', updatedAt: false } });

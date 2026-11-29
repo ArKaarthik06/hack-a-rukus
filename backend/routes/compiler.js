@@ -19,6 +19,9 @@ const RATE_WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 15;
 const RUN_CACHE_TTL_MS = 30_000;
 const MAX_RUN_CACHE_SIZE = 200;
+const MAX_CACHED_RUN_BYTES = 32 * 1024;
+const DUPLICATE_SUBMIT_TTL_MS = Number(process.env.DUPLICATE_SUBMIT_TTL_MS) || 10 * 60 * 1000;
+const MAX_DETAIL_CHARS = 4000;
 
 function handleApiError(res, error, defaultMsg = 'Server error') {
   console.error(error);
@@ -29,6 +32,15 @@ function handleApiError(res, error, defaultMsg = 'Server error') {
 
 function sha256(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function normalizeCode(code = '') {
+  return String(code)
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .filter((line) => line.length > 0)
+    .join('\n');
 }
 
 function checkAndTrackRateLimit(userId) {
@@ -88,6 +100,13 @@ function getCachedRun(runKey) {
 }
 
 function setCachedRun(runKey, data) {
+  try {
+    if (Buffer.byteLength(JSON.stringify(data), 'utf8') > MAX_CACHED_RUN_BYTES) {
+      return;
+    }
+  } catch {
+    return;
+  }
   if (recentRunCache.size >= MAX_RUN_CACHE_SIZE && !recentRunCache.has(runKey)) {
     const oldestKey = recentRunCache.keys().next().value;
     if (oldestKey !== undefined) {
@@ -128,32 +147,46 @@ router.post('/submit', requireAuth, async (req, res) => {
 
     const testcases = problemData.testcases || [];
     const normalizedContestId = contestId || null;
+    const normalizedCode = normalizeCode(code);
     const codeHash = sha256(
       JSON.stringify({
         problemId,
         contestId: normalizedContestId,
         lang: String(lang).toLowerCase(),
-        code,
+        code: normalizedCode,
         testcases,
       })
     );
 
+    const cutoff = new Date(Date.now() - DUPLICATE_SUBMIT_TTL_MS);
     const existingDuplicate = await Submission.findOne({
       user: userId,
       problem: problemId,
       contestId: normalizedContestId,
       codeHash,
+      submittedAt: { $gte: cutoff },
     })
       .sort({ submittedAt: -1 })
       .lean();
 
     if (existingDuplicate) {
-      return res.status(409).json({
-        error: 'Duplicate submission',
-        detail: `You already submitted this exact code (Previous verdict: ${existingDuplicate.result}). Modify your code before submitting again.`,
-        duplicate: true,
-        previousResult: existingDuplicate.result,
-        previousSubmissionId: existingDuplicate.submissionId,
+      const isAccepted = existingDuplicate.result === 'Accepted';
+      const cachedNote = '(Same as your previous submission within the last 10 minutes — returning previous result)';
+      return res.json({
+        success: isAccepted,
+        ...(isAccepted
+          ? { output: 'All testcases passed!', detail: cachedNote }
+          : {
+              error: existingDuplicate.result,
+              detail: existingDuplicate.detail
+                ? `${existingDuplicate.detail}\n\n${cachedNote}`
+                : cachedNote,
+            }),
+        uuid: existingDuplicate.submissionId,
+        totalTime: existingDuplicate.time ?? 0,
+        finalScore: isAccepted ? (existingDuplicate.score ?? 0) : 0,
+        finalResult: existingDuplicate.result,
+        cached: true,
       });
     }
 
@@ -178,6 +211,13 @@ router.post('/submit', requireAuth, async (req, res) => {
 
     if (!compilerResponse.ok) {
       const text = await compilerResponse.text();
+      if (compilerResponse.status === 503) {
+        res.set('Retry-After', compilerResponse.headers.get('retry-after') || '5');
+        return res.status(503).json({
+          error: 'Compiler queue is busy',
+          detail: 'Too many participants are submitting right now. Please retry in a few seconds.',
+        });
+      }
       return res.status(502).json({ error: 'Compiler service error', detail: text });
     }
 
@@ -194,6 +234,7 @@ router.post('/submit', requireAuth, async (req, res) => {
     const rawResult = data.finalResult || (data.success ? 'Accepted' : 'Wrong Answer');
     const finalResult = allowedResults.has(rawResult) ? rawResult : 'Wrong Answer';
     const totalTime = data.totalTime ?? null;
+    const detailText = typeof data.detail === 'string' ? data.detail.slice(0, MAX_DETAIL_CHARS) : null;
 
     if (!submissionId) {
       console.warn('No submissionId returned from compiler API; skipping submission record save.');
@@ -211,6 +252,7 @@ router.post('/submit', requireAuth, async (req, res) => {
         codeHash,
         score: finalResult === 'Accepted' ? finalScore : 0,
         result: finalResult,
+        detail: detailText,
         time: totalTime,
         memory: null,
       });
@@ -239,7 +281,7 @@ router.post('/run', requireAuth, async (req, res) => {
     JSON.stringify({
       userId,
       lang: String(lang).toLowerCase(),
-      code,
+      code: normalizeCode(code),
       input,
     })
   );
@@ -265,10 +307,18 @@ router.post('/run', requireAuth, async (req, res) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ format: lang, code, input }),
     });
-    const data = await response.json();
-    if (response.ok) {
-      setCachedRun(runKey, data);
+    if (response.status === 503) {
+      res.set('Retry-After', response.headers.get('retry-after') || '5');
+      return res.status(503).json({
+        error: 'Compiler queue is busy',
+        detail: 'Too many participants are running code right now. Please retry in a few seconds.',
+      });
     }
+    const data = await response.json();
+    if (!response.ok) {
+      return res.status(response.status).json(data);
+    }
+    setCachedRun(runKey, data);
     return res.json(data);
   } catch (error) {
     handleApiError(res, error, 'Execution failed');

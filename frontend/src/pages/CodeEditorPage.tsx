@@ -116,7 +116,12 @@ export default function CodeEditorPage() {
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const executionLockRef = useRef<boolean>(false);
-  const [lastSubmittedKey, setLastSubmittedKey] = useState<string>("");
+  const lastSubmittedRef = useRef<{
+    key: string;
+    output: string;
+    status: "success" | "error";
+    expiresAt: number;
+  } | null>(null);
 
   // AI Assistance hooks
   const [aiEnabled, setAiEnabled] = useState(false);
@@ -312,6 +317,14 @@ export default function CodeEditorPage() {
     setSidebarOpen(false);
   };
 
+  const normalizeCodeForSubmit = (source: string): string =>
+    source
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+$/g, ""))
+      .filter((line) => line.length > 0)
+      .join("\n");
+
   // Submit handler
   const handleSubmit = async () => {
     if (selectedIndex === null || executionLockRef.current) return;
@@ -326,13 +339,13 @@ export default function CodeEditorPage() {
     const prob = filteredProblems[selectedIndex];
     const langMap: Record<string, string> = { py: "py", python: "py", java: "java", cpp: "cpp", "c++": "cpp" };
     const lang = langMap[language.toLowerCase()] || "py";
-    const submitKey = `${prob.id}|${userContestId || ""}|${lang}|${code}`;
+    const normalizedCode = normalizeCodeForSubmit(code);
+    const submitKey = `${prob.id}|${userContestId || ""}|${lang}|${normalizedCode}`;
 
-    if (lastSubmittedKey === submitKey) {
-      setOutput(
-        "Duplicate submission blocked.\n\nYou already submitted this exact code for this problem. Modify your code before submitting again."
-      );
-      setOutputStatus("error");
+    const cachedSubmit = lastSubmittedRef.current;
+    if (cachedSubmit && cachedSubmit.key === submitKey && Date.now() < cachedSubmit.expiresAt) {
+      setOutput(cachedSubmit.output);
+      setOutputStatus(cachedSubmit.status);
       setConsoleTab("output");
       setConsoleCollapsed(false);
       return;
@@ -344,15 +357,18 @@ export default function CodeEditorPage() {
     setConsoleCollapsed(false);
     try {
       const response = await submitCode(lang, code, prob.id, userId, userContestId, userName, input);
-      setLastSubmittedKey(submitKey);
       const baseMsg = response.output || response.error || "Unknown error";
-      setOutput(response.detail ? `${baseMsg}\n\n${response.detail}` : baseMsg);
-      setOutputStatus(response.success ? "success" : "error");
+      const nextOutput = response.detail ? `${baseMsg}\n\n${response.detail}` : baseMsg;
+      const nextStatus: "success" | "error" = response.success ? "success" : "error";
+      lastSubmittedRef.current = {
+        key: submitKey,
+        output: nextOutput,
+        status: nextStatus,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      };
+      setOutput(nextOutput);
+      setOutputStatus(nextStatus);
     } catch (error: unknown) {
-      const errWithMeta = error as Error & { duplicate?: boolean };
-      if (errWithMeta?.duplicate) {
-        setLastSubmittedKey(submitKey);
-      }
       setOutput(error instanceof Error ? error.message : "Submission failed.");
       setOutputStatus("error");
     } finally {
