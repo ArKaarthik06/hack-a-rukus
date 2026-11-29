@@ -3,21 +3,19 @@ import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import { setAiAssistanceEnabled, fetchAiAssistanceEnabled } from "../api/aiService";
 import { AuthContext } from "../api/authuser";
-import { useNavigate} from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   addUser,
   readUsers,
   deleteUser,
   updateUser,
 } from "../api/users";
-
 import {
   addProblem,
   readProblems,
   deleteProblem,
   updateProblem,
 } from "../api/problems";
-
 import {
   addContest,
   readContests,
@@ -25,30 +23,102 @@ import {
   updateContest,
   addProblemToContest,
 } from "../api/contests";
-
 import { v4 as uuidv4 } from "uuid";
 
+const inputClass =
+  "w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500";
+
+const labelClass = "block text-xs font-medium text-zinc-400 mb-1.5";
+
+interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  password?: string;
+  type: string;
+}
+
+interface AdminTestcase {
+  input: string;
+  output: string;
+}
+
+interface AdminProblem {
+  id: string;
+  title: string;
+  description: string;
+  score: number;
+  codeBase: string;
+  testcases: AdminTestcase[];
+  constraintLimit: number;
+  contestId?: string;
+}
+
+interface AdminContest {
+  id?: string;
+  _id?: string;
+  name: string;
+  start: Date | string | null;
+  end: Date | string | null;
+  password: string;
+  duration: number;
+  problems?: string[];
+}
+
 export default function AdminPage() {
-  const [users, setUsers] = useState([]);
-  const [problems, setProblems] = useState([]);
-  const [contests, setContests] = useState([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [problems, setProblems] = useState<AdminProblem[]>([]);
+  const [contests, setContests] = useState<AdminContest[]>([]);
   const [error, setError] = useState("");
-  const [view, setView] = useState("users");
+  const [view, setView] = useState<"users" | "problems" | "contests">("users");
   const [selectedContestId, setSelectedContestId] = useState("practice");
   const auth = useContext(AuthContext);
-  console.log(auth.type);
+  const navigate = useNavigate();
 
   const [aiAssistanceEnabled, setAiAssistanceEnabledState] = useState(false);
   const [aiToggleLoading, setAiToggleLoading] = useState(false);
-  const navigate = useNavigate();
 
-  // Fetch AI toggle status from backend on mount
+  // Users state
+  const [newUser, setNewUser] = useState<AdminUser>({
+    id: "",
+    name: "",
+    email: "",
+    password: "",
+    type: "user",
+  });
+  const [editUserId, setEditUserId] = useState<string | null>(null);
+
+  // Problems state
+  const [newProblem, setNewProblem] = useState<AdminProblem>({
+    id: "",
+    title: "",
+    description: "",
+    score: 0,
+    codeBase: "",
+    testcases: [{ input: "", output: "" }],
+    constraintLimit: 0,
+  });
+  const [editProblemId, setEditProblemId] = useState<string | null>(null);
+
+  // Contests state
+  const [newContest, setNewContest] = useState<AdminContest>({
+    id: "",
+    name: "",
+    start: null,
+    end: null,
+    password: "",
+    duration: 0,
+  });
+  const [editContestId, setEditContestId] = useState<string | null>(null);
+
+  // Multi-selection for assigning problems to contests
+  const [problemContestSelections, setProblemContestSelections] = useState<Record<string, Set<string>>>({});
+
   useEffect(() => {
     async function loadAiStatus() {
       try {
         const enabled = await fetchAiAssistanceEnabled();
         setAiAssistanceEnabledState(enabled);
-        setError("");
       } catch (err) {
         console.error("Failed to load AI assistance status", err);
         setError("Failed to load AI assistance status");
@@ -57,7 +127,6 @@ export default function AdminPage() {
     loadAiStatus();
   }, []);
 
-  // Update backend and local state on toggle 
   const toggleAiAssistance = async () => {
     const newValue = !aiAssistanceEnabled;
     setAiToggleLoading(true);
@@ -73,41 +142,6 @@ export default function AdminPage() {
     }
   };
 
-  // Users state
-  const [newUser, setNewUser] = useState({
-    id: "",
-    name: "",
-    email: "",
-    type: "user",
-  });
-  const [editUserId, setEditUserId] = useState(null);
-
-  // Problems state
-  const [newProblem, setNewProblem] = useState({
-    id: "",
-    title: "",
-    description: "",
-    score: 0,
-    codeBase: "",
-    testcases: [{ input: "", output: "" }],
-    constraintLimit: 0,
-  });
-  const [editProblemId, setEditProblemId] = useState(null);
-
-  // Contests state
-  const [newContest, setNewContest] = useState({
-    id: "",
-    name: "",
-    start: null,
-    end: null,
-    password: "",
-    duration: 0,
-  });
-  const [editContestId, setEditContestId] = useState(null);
-
-  // Multi-selection for assigning problems to contests
-  const [problemContestSelections, setProblemContestSelections] = useState({});
-
   useEffect(() => {
     fetchData();
   }, []);
@@ -120,7 +154,7 @@ export default function AdminPage() {
         readContests(),
       ]);
 
-      const contestsWithProblems = (contestsData || []).map((c) => ({
+      const contestsWithProblems = (contestsData || []).map((c: AdminContest) => ({
         ...c,
         problems: c.problems || [],
       }));
@@ -136,18 +170,20 @@ export default function AdminPage() {
 
   // -------- User Handlers --------
   const handleUserSave = async () => {
-    const { id, name, email, type } = newUser;
-    if (!id.trim() || !name.trim() || !email.trim() || !type.trim()) {
-      setError("Fill all user fields.");
+    const { name, email, type } = newUser;
+    if (!name.trim() || !email.trim() || !type.trim()) {
+      setError("Fill name, email, and role.");
       return;
     }
     try {
+      const payload: AdminUser = { ...newUser };
+      if (!payload.password) delete payload.password;
       if (editUserId) {
-        await updateUser(editUserId, newUser);
+        await updateUser(editUserId, payload);
       } else {
-        await addUser(newUser);
+        await addUser(payload);
       }
-      setNewUser({ id: "", name: "", email: "", type: "user" });
+      setNewUser({ id: "", name: "", email: "", password: "", type: "user" });
       setEditUserId(null);
       await fetchData();
       setError("");
@@ -156,12 +192,12 @@ export default function AdminPage() {
     }
   };
 
-  const handleEditUser = (user) => {
-    setNewUser(user);
+  const handleEditUser = (user: AdminUser) => {
+    setNewUser({ ...user, password: "" });
     setEditUserId(user.id);
   };
 
-  const handleDeleteUser = async (id) => {
+  const handleDeleteUser = async (id: string) => {
     try {
       await deleteUser(id);
       await fetchData();
@@ -172,10 +208,9 @@ export default function AdminPage() {
 
   // -------- Problem Handlers --------
   const handleProblemSave = async () => {
-    const { title, description, score, codeBase, testcases, constraintLimit } = newProblem;
-
+    const { title, description, score } = newProblem;
     if (!title.trim() || !description.trim() || !score) {
-      setError("Fill all problem and testcase fields.");
+      setError("Fill problem title, description, and score.");
       return;
     }
 
@@ -185,10 +220,8 @@ export default function AdminPage() {
         delete problemToUpdate.contestId;
         await updateProblem(editProblemId, problemToUpdate);
       } else {
-        const newId = uuidv4();
-        const problemToAdd = { ...newProblem };
+        const problemToAdd = { ...newProblem, id: uuidv4() };
         delete problemToAdd.contestId;
-        problemToAdd.id = newId;
         await addProblem(problemToAdd);
       }
       setNewProblem({
@@ -209,26 +242,22 @@ export default function AdminPage() {
     }
   };
 
-  const handleEditProblem = (problem) => {
-    const { contestId, ...rest } = problem;
+  const handleEditProblem = (problem: AdminProblem) => {
+    const rest = { ...problem };
+    delete rest.contestId;
     setNewProblem(rest);
     setEditProblemId(problem.id);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleDeleteProblem = async (id) => {
+  const handleDeleteProblem = async (id: string) => {
     try {
       await deleteProblem(id);
-
-      const contestsToUpdate = contests.filter((contest) =>
-        contest.problems?.includes(id)
-      );
-
+      const contestsToUpdate = contests.filter((c) => c.problems?.includes(id));
       for (const contest of contestsToUpdate) {
-        const updatedProblems = contest.problems.filter((pid) => pid !== id);
-        const updatedContest = { ...contest, problems: updatedProblems };
-        await updateContest(contest.id || contest._id, updatedContest);
+        const updatedProblems = contest.problems.filter((pid: string) => pid !== id);
+        await updateContest(contest.id || contest._id, { ...contest, problems: updatedProblems });
       }
-
       await fetchData();
     } catch {
       setError("Error deleting problem");
@@ -238,30 +267,31 @@ export default function AdminPage() {
   // -------- Contest Handlers --------
   const handleContestSave = async () => {
     const { name, start, end, password, duration } = newContest;
-
     if (!name.trim() || !start || !end) {
-      setError("Fill all contest fields.");
+      setError("Fill contest name, start time, and end time.");
       return;
     }
-
-    if (start >= end) {
+    const startDate = start instanceof Date ? start : new Date(start);
+    const endDate = end instanceof Date ? end : new Date(end);
+    if (startDate >= endDate) {
       setError("Start date/time must be before end date/time.");
       return;
     }
+
     const contestToSave = {
       ...newContest,
-      start: start.toISOString(),
-      end: end.toISOString(),
+      start: startDate.toISOString(),
+      end: endDate.toISOString(),
       problems: newContest.problems || [],
-      password: password,
-      duration: duration,
+      password,
+      duration,
     };
+
     try {
       if (editContestId) {
         await updateContest(editContestId, contestToSave);
       } else {
-        const newId = uuidv4();
-        await addContest({ ...contestToSave, id: newId });
+        await addContest({ ...contestToSave, id: uuidv4() });
       }
       setNewContest({ id: "", name: "", start: null, end: null, password: "", duration: 0 });
       setEditContestId(null);
@@ -272,7 +302,7 @@ export default function AdminPage() {
     }
   };
 
-  const handleEditContest = (contest) => {
+  const handleEditContest = (contest: AdminContest) => {
     setNewContest({
       id: contest.id || contest._id || "",
       name: contest.name || "",
@@ -282,10 +312,10 @@ export default function AdminPage() {
       password: contest.password || "",
       duration: contest.duration || 0,
     });
-    setEditContestId(contest.id || contest._id);
+    setEditContestId(contest.id || contest._id || null);
   };
 
-  const handleDeleteContest = async (id) => {
+  const handleDeleteContest = async (id: string) => {
     try {
       await deleteContest(id);
       if (selectedContestId === id) setSelectedContestId("practice");
@@ -295,69 +325,51 @@ export default function AdminPage() {
     }
   };
 
-  // Filter problems by selected contest or practice (unassigned)
   const filteredProblems = problems.filter((p) => {
     if (selectedContestId === "practice") {
-      const assignedProblemIds = new Set();
-      contests.forEach((c) => {
-        (c.problems || []).forEach((pid) => assignedProblemIds.add(pid));
-      });
-      return !assignedProblemIds.has(p.id);
-    } else {
-      const contest = contests.find((c) => (c.id || c._id) === selectedContestId);
-      if (!contest) return false;
-      return (contest.problems || []).includes(p.id);
+      const assigned = new Set<string>();
+      contests.forEach((c) => (c.problems || []).forEach((pid: string) => assigned.add(pid)));
+      return !assigned.has(p.id);
     }
+    const contest = contests.find((c) => (c.id || c._id) === selectedContestId);
+    return contest ? (contest.problems || []).includes(p.id) : false;
   });
 
-  // Toggle checkbox selection for assigning problem to contests
-  const toggleProblemContestSelection = (problemId, contestId) => {
+  const toggleProblemContestSelection = (problemId: string, contestId: string) => {
     setProblemContestSelections((prev) => {
-      const prevSet = prev[problemId] || new Set();
+      const prevSet = prev[problemId] || new Set<string>();
       const newSet = new Set(prevSet);
-      if (newSet.has(contestId)) {
-        newSet.delete(contestId);
-      } else {
-        newSet.add(contestId);
-      }
+      if (newSet.has(contestId)) newSet.delete(contestId);
+      else newSet.add(contestId);
       return { ...prev, [problemId]: newSet };
     });
   };
 
-  // Assign problem to selected contests
-  const handleAssignProblemToContests = async (problemId) => {
+  const handleAssignProblemToContests = async (problemId: string) => {
     const selectedContestIds = problemContestSelections[problemId];
     if (!selectedContestIds || selectedContestIds.size === 0) {
       setError("Select at least one contest.");
       return;
     }
     try {
-      let updatedAny = false;
       for (const contestId of selectedContestIds) {
         await addProblemToContest(contestId, problemId);
-        updatedAny = true;
       }
-      if (updatedAny) {
-        setError("");
-        setProblemContestSelections((prev) => ({ ...prev, [problemId]: new Set() }));
-        await fetchData();
-      }
+      setError("");
+      setProblemContestSelections((prev) => ({ ...prev, [problemId]: new Set() }));
+      await fetchData();
     } catch (err) {
       setError("Error assigning problem to contests.");
       console.error(err);
     }
   };
 
-  // Remove problem from contest
-  const handleRemoveProblemFromContest = async (contestId, problemId) => {
+  const handleRemoveProblemFromContest = async (contestId: string, problemId: string) => {
     try {
       const contest = contests.find((c) => (c.id || c._id) === contestId);
       if (!contest) return;
-
-      const updatedProblems = (contest.problems || []).filter((pid) => pid !== problemId);
-      const updatedContest = { ...contest, problems: updatedProblems };
-
-      await updateContest(contest.id || contest._id, updatedContest);
+      const updatedProblems = (contest.problems || []).filter((pid: string) => pid !== problemId);
+      await updateContest(contest.id || contest._id, { ...contest, problems: updatedProblems });
       await fetchData();
       setError("");
     } catch (err) {
@@ -366,606 +378,719 @@ export default function AdminPage() {
     }
   };
 
-  // Check if problem already assigned to contest
-  const isProblemAssignedToContest = (problemId, contestId) => {
+  const isProblemAssignedToContest = (problemId: string, contestId: string) => {
     const contest = contests.find((c) => (c.id || c._id) === contestId);
-    if (!contest) return false;
-    return (contest.problems || []).includes(problemId);
+    return contest ? (contest.problems || []).includes(problemId) : false;
   };
 
   // ----- Render Sections -----
-
   const renderUserSection = () => (
-    <section className="mb-12">
-      <h2 className="text-2xl font-semibold mb-4 text-white">👤 Manage Users</h2>
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-6">
-        <input
-          className="p-2 bg-zinc-900 text-white rounded"
-          placeholder="ID (auth0|...)"
-          value={newUser.id}
-          onChange={(e) => setNewUser({ ...newUser, id: e.target.value })}
-        />
-        <input
-          className="p-2 bg-zinc-900 text-white rounded"
-          placeholder="Name"
-          value={newUser.name}
-          onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
-        />
-        <input
-          className="p-2 bg-zinc-900 text-white rounded"
-          placeholder="Email"
-          value={newUser.email}
-          onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-        />
-        <select
-          className="p-2 bg-zinc-900 text-white rounded"
-          value={newUser.type}
-          onChange={(e) => setNewUser({ ...newUser, type: e.target.value })}
-        >
-          <option value="user">User</option>
-          <option value="admin">Admin</option>
-        </select>
-        <button
-          onClick={handleUserSave}
-          className="bg-indigo-600 hover:bg-indigo-700 px-4 py-2 rounded text-white"
-        >
-          {editUserId ? "Update User" : "Add User"}
-        </button>
-      </div>
-      <ul className="space-y-2">
-        {users.map((user) => (
-          <li
-            key={user.id}
-            className="bg-zinc-800 text-white p-3 rounded flex justify-between items-center"
-          >
-            <span>
-              {user.name} ({user.email}) - {user.type}
-            </span>
-            <div className="space-x-2">
-              <button
-                onClick={() => handleEditUser(user)}
-                className="bg-yellow-600 hover:bg-yellow-700 px-2 py-1 rounded"
-              >
-                Edit
-              </button>
-              <button
-                onClick={() => handleDeleteUser(user.id)}
-                className="bg-red-600 hover:bg-red-700 px-2 py-1 rounded"
-              >
-                Delete
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-
-  const renderProblemSection = () => (
-    <section>
-      <h2 className="text-2xl font-semibold mb-4 text-white">📘 Manage Problems</h2>
-
-      {/* 👇 ADD THIS BUTTON */}
-      <div className="mb-8 p-4 bg-gradient-to-r from-indigo-600/20 to-purple-600/20 border-2 border-indigo-500/50 rounded-2xl backdrop-blur-sm">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center space-x-3">
-            <div className="w-12 h-12 bg-indigo-500/80 rounded-2xl flex items-center justify-center shadow-lg">
-              <span className="text-white font-bold text-2xl">🧪</span>
-            </div>
-            <div>
-              <h3 className="text-xl font-bold text-indigo-300">Admin Test Mode</h3>
-              <p className="text-indigo-200 text-sm">Test ALL {problems.length} problems → No contest restrictions</p>
-            </div>
-          </div>
-          <button
-            onClick={() => {
-              console.log("🚀 Navigating to editor...");
-              navigate(`/editor?isAdminTest=true`);
-            }}
-            className="bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white px-8 py-4 rounded-xl font-bold text-lg shadow-2xl hover:shadow-3xl hover:scale-105 transition-all duration-300 flex items-center space-x-3"
-          >
-            <span>🚀 Open Code Editor</span>
-            <span className="text-sm font-normal">(Admin Mode)</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Contest selector for filtering */}
-      <div className="mb-4">
-        <label className="mr-2 text-white font-semibold">Filter Problems by Contest:</label>
-        <select
-          className="p-2 bg-zinc-900 text-white rounded"
-          value={selectedContestId}
-          onChange={(e) => setSelectedContestId(e.target.value)}
-        >
-          <option value="practice">Problems Not Assigned</option>
-          {contests.map((contest) => (
-            <option key={contest.id || contest._id} value={contest.id || contest._id}>
-              {contest.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Problem input fields */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">
-        {/* Title */}
-        <div className="flex flex-col">
-          <label htmlFor="title" className="mb-1 text-white font-semibold select-none">
-            Title
-          </label>
-          <input
-            id="title"
-            type="text"
-            className="p-2 bg-zinc-900 text-white rounded placeholder-gray-400"
-            placeholder="Enter problem title"
-            value={newProblem.title}
-            onChange={(e) => setNewProblem({ ...newProblem, title: e.target.value })}
-          />
-        </div>
-
-        {/* Description */}
-        <div className="flex flex-col md:col-span-2">
-          <label htmlFor="description" className="mb-1 text-white font-semibold select-none">
-            Description
-          </label>
-          <textarea
-            id="description"
-            rows={1}
-            className="p-2 bg-zinc-900 text-white rounded resize-y placeholder-gray-400 w-full"
-            placeholder="Enter problem description"
-            value={newProblem.description}
-            onChange={(e) => {
-              // Update state
-              setNewProblem({ ...newProblem, description: e.target.value });
-            }}
-            onInput={(e) => {
-              // Auto-expand vertically
-              e.target.style.height = "auto";
-              e.target.style.height = e.target.scrollHeight + "px";
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                const { selectionStart, selectionEnd, value } = e.target;
-                const newVal = value.slice(0, selectionStart) + "\n" + value.slice(selectionEnd);
-                setNewProblem({ ...newProblem, description: newVal });
-                setTimeout(() => {
-                  e.target.selectionStart = e.target.selectionEnd = selectionStart + 1;
-                });
-              }
-            }}
-          />
-        </div>
-
-        {/* Score */}
-        <div className="flex flex-col col-span-1 md:col-span-1">
-          <label htmlFor="score" className="mb-1 text-white font-semibold select-none">
-            Score
-          </label>
-          <input
-            id="score"
-            type="number"
-            className="p-2 bg-zinc-900 text-white rounded placeholder-gray-400 text-lg font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder="Enter problem score"
-            value={newProblem.score}
-            onChange={e => setNewProblem({ ...newProblem, score: Number(e.target.value) })}
-            onWheel={e => e.currentTarget.blur()} // prevent scroll wheel change
-            min={0}
-          />
-          <small className="text-gray-400 mt-1">Points awarded for solving this problem</small>
-        </div>
-
-
-
-        {/* Code Base File Upload */}
-        <div className="col-span-1 md:col-span-3">
-          <label className="block mb-1 text-white">Code Base File:</label>
-          <input
-            type="file"
-            accept=".js,.py,.txt,.java,.cpp,*"
-            className="p-2 bg-zinc-900 text-white rounded"
-            onChange={async (e) => {
-              const file = e.target.files[0];
-              if (!file) return;
-              const text = await file.text();
-              setNewProblem((prev) => ({ ...prev, codeBase: text }));
-            }}
-          />
-          {newProblem.codeBase && (
-            <div className="text-xs mt-2 text-green-500">
-              File loaded, {newProblem.codeBase.length} characters
-            </div>
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold text-white">
+            {editUserId ? "Edit User" : "Add User"}
+          </h2>
+          {editUserId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditUserId(null);
+                setNewUser({ id: "", name: "", email: "", password: "", type: "user" });
+              }}
+              className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+            >
+              Cancel Edit
+            </button>
           )}
         </div>
 
-        {/* Testcases input */}
-        <div className="col-span-1 md:col-span-3">
-          <label className="block mb-2 font-semibold text-white">Testcases:</label>
-          {newProblem.testcases.map((tc, idx) => (
-            <div key={idx} className="flex flex-col md:flex-row gap-2 mb-2">
-              {/* Input textarea */}
-              <textarea
-                rows={1}
-                className="p-2 bg-zinc-900 text-white rounded flex-1 resize-none"
-                placeholder={`Input ${idx + 1}`}
-                value={tc.input}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                }}
-                onInput={(e) => {
-                  e.target.style.height = "auto";
-                  e.target.style.height = e.target.scrollHeight + "px";
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className={labelClass}>Custom ID (optional)</label>
+            <input
+              className={inputClass}
+              placeholder="local|..."
+              value={newUser.id}
+              onChange={(e) => setNewUser({ ...newUser, id: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Name</label>
+            <input
+              className={inputClass}
+              placeholder="Jane Doe"
+              value={newUser.name}
+              onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Email</label>
+            <input
+              className={inputClass}
+              placeholder="jane@example.com"
+              value={newUser.email}
+              onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>
+              {editUserId ? "New Password (optional)" : "Password"}
+            </label>
+            <input
+              type="password"
+              className={inputClass}
+              placeholder="••••••"
+              value={newUser.password}
+              onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Role</label>
+            <select
+              className={inputClass}
+              value={newUser.type}
+              onChange={(e) => setNewUser({ ...newUser, type: e.target.value })}
+            >
+              <option value="user">User</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+        </div>
 
-                  const testcases = [...newProblem.testcases];
-                  testcases[idx].input = e.target.value;
-                  setNewProblem({ ...newProblem, testcases });
-                }}
-              />
-
-              {/* Output textarea */}
-              <textarea
-                rows={1}
-                className="p-2 bg-zinc-900 text-white rounded flex-1 resize-none"
-                placeholder={`Output ${idx + 1}`}
-                value={tc.output}
-                onKeyDown={(e) => e.stopPropagation()}
-                onInput={(e) => {
-                  e.target.style.height = "auto";
-                  e.target.style.height = e.target.scrollHeight + "px";
-
-                  const testcases = [...newProblem.testcases];
-                  testcases[idx].output = e.target.value;
-                  setNewProblem({ ...newProblem, testcases });
-                }}
-              />
-
-              {/* Remove testcase button */}
-              <button
-                type="button"
-                onClick={() => {
-                  const testcases = newProblem.testcases.filter((_, i) => i !== idx);
-                  setNewProblem({
-                    ...newProblem,
-                    testcases: testcases.length ? testcases : [{ input: "", output: "" }],
-                  });
-                }}
-                className="bg-red-600 hover:bg-red-700 px-2 py-1 rounded self-start"
-                disabled={newProblem.testcases.length === 1}
-                title="Remove this testcase"
-              >
-                -
-              </button>
-            </div>
-          ))}
-
-          {/* Add Testcase button */}
+        <div className="mt-4 flex justify-end">
           <button
             type="button"
-            className="bg-green-600 hover:bg-green-700 px-4 py-2 rounded text-white mt-2"
-            onClick={() =>
-              setNewProblem({
-                ...newProblem,
-                testcases: [...newProblem.testcases, { input: "", output: "" }],
-              })
-            }
+            onClick={handleUserSave}
+            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition cursor-pointer"
           >
-            + Add Testcase
+            {editUserId ? "Update User" : "Add User"}
           </button>
         </div>
-
-        {/* Constraint Limit */}
-        <div className="flex flex-col col-span-1 md:col-span-1">
-          <label htmlFor="constraintLimit" className="mb-1 text-white font-semibold select-none">
-            Constraint Limit
-          </label>
-          <input
-            id="constraintLimit"
-            type="number"
-            className="p-2 bg-zinc-900 text-white rounded placeholder-gray-400 text-lg font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder="Enter constraint limit"
-            value={newProblem.constraintLimit}
-            onChange={e => setNewProblem({ ...newProblem, constraintLimit: Number(e.target.value) })}
-            onWheel={e => e.currentTarget.blur()}  // prevent scroll wheel changing value
-            min={0}
-          />
-          <small className="text-gray-400 mt-1">
-            Minimum allowed similarity in percentage
-          </small>
-        </div>
-
-
-        {/* Save Problem button */}
-        <button
-          onClick={handleProblemSave}
-          className="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-white col-span-1 md:col-span-3"
-        >
-          {editProblemId ? "Update Problem" : "Add Problem"}
-        </button>
       </div>
 
-
-      {/* Assign Problems to Contests Section */}
-      <section className="mb-8">
-        <h3 className="text-xl font-semibold text-white mb-3">🔗 Assign Problems to Contests</h3>
-        {problems.length === 0 && <p className="text-gray-400">No problems available yet.</p>}
-        <ul className="space-y-4 max-h-[400px] overflow-auto">
-          {problems.map((problem) => (
-            <li
-              key={problem.id}
-              className="bg-zinc-700 p-4 rounded flex flex-col md:flex-row md:items-center md:justify-between"
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-white">All Users ({users.length})</h3>
+        </div>
+        <div className="divide-y divide-zinc-800/70">
+          {users.map((user) => (
+            <div
+              key={user.id}
+              className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-900/70 transition-colors"
             >
-              <div className="flex-1">
-                <strong>{problem.title}</strong> — Score: {problem.score}
-                <div className="text-xs mt-1 text-gray-400">ID: {problem.id}</div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium text-white truncate">{user.name}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border ${
+                      user.type === "admin"
+                        ? "bg-indigo-500/10 text-indigo-300 border-indigo-500/25"
+                        : "bg-zinc-800 text-zinc-300 border-zinc-700"
+                    }`}
+                  >
+                    {user.type}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400 truncate mt-0.5">{user.email}</p>
               </div>
-
-              <div className="mt-2 md:mt-0 flex flex-wrap gap-3 max-w-lg">
-                {contests.map((contest) => {
-                  const contestId = contest.id || contest._id;
-                  const isAssigned = isProblemAssignedToContest(problem.id, contestId);
-                  const isSelected = problemContestSelections[problem.id]?.has(contestId) || false;
-
-                  return (
-                    <label
-                      key={contestId}
-                      title={contest.name}
-                      className={`inline-flex items-center px-2 py-1 rounded cursor-pointer select-none ${isSelected ? "bg-indigo-600" : "bg-zinc-900"
-                        }`}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={isAssigned}
-                        checked={isAssigned || isSelected}
-                        onChange={() => toggleProblemContestSelection(problem.id, contestId)}
-                        className="mr-1"
-                      />
-                      <span className={isAssigned ? "line-through text-gray-400" : ""}>
-                        {contest.name}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-
-              <button
-                disabled={
-                  !problemContestSelections[problem.id] || problemContestSelections[problem.id].size === 0
-                }
-                onClick={() => handleAssignProblemToContests(problem.id)}
-                className={`ml-0 md:ml-4 mt-3 md:mt-0 bg-green-600 hover:bg-green-700 px-4 py-2 rounded text-white ${!problemContestSelections[problem.id] ||
-                  problemContestSelections[problem.id].size === 0
-                  ? "opacity-50 cursor-not-allowed"
-                  : ""
-                  }`}
-              >
-                Assign Selected Contests
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {/* Problems filtered */}
-      <section>
-        <h3 className="text-xl font-semibold text-white mb-3">
-          📄 {selectedContestId === "practice" ? "Practice Problems (No Contest Assigned)" : `Problems in Contest`}
-        </h3>
-        {filteredProblems.length === 0 && (
-          <p className="text-gray-400">No problems to show for the selected filter.</p>
-        )}
-        <ul className="space-y-2">
-          {filteredProblems.map((problem) => (
-            <li
-              key={problem.id}
-              className="bg-zinc-800 text-white p-3 rounded flex justify-between items-center"
-            >
-              <span>
-                <strong>{problem.title}</strong> — Score: {problem.score} | Limit: {problem.constraintLimit}
-              </span>
-              <div className="space-x-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => handleEditProblem(problem)}
-                  className="bg-yellow-600 hover:bg-yellow-700 px-2 py-1 rounded"
+                  type="button"
+                  onClick={() => handleEditUser(user)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-xs font-medium text-zinc-200 cursor-pointer"
                 >
                   Edit
                 </button>
                 <button
-                  onClick={() => handleDeleteProblem(problem.id)}
-                  className="bg-red-600 hover:bg-red-700 px-2 py-1 rounded"
+                  type="button"
+                  onClick={() => handleDeleteUser(user.id)}
+                  className="px-3 py-1.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/10 text-xs font-medium text-rose-300 cursor-pointer"
                 >
                   Delete
                 </button>
               </div>
-            </li>
+            </div>
           ))}
-        </ul>
-      </section>
-    </section>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderProblemSection = () => (
+    <div className="space-y-6">
+      {/* Create / Edit Problem Form */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-white">
+            {editProblemId ? "Edit Problem" : "Create Problem"}
+          </h2>
+          {editProblemId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditProblemId(null);
+                setNewProblem({
+                  id: "",
+                  title: "",
+                  description: "",
+                  score: 0,
+                  codeBase: "",
+                  testcases: [{ input: "", output: "" }],
+                  constraintLimit: 0,
+                });
+              }}
+              className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="md:col-span-2">
+            <label htmlFor="title" className={labelClass}>
+              Title
+            </label>
+            <input
+              id="title"
+              type="text"
+              className={inputClass}
+              placeholder="Two Sum"
+              value={newProblem.title}
+              onChange={(e) => setNewProblem({ ...newProblem, title: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="score" className={labelClass}>
+              Score (pts)
+            </label>
+            <input
+              id="score"
+              type="number"
+              className={inputClass}
+              placeholder="100"
+              value={newProblem.score}
+              onChange={(e) => setNewProblem({ ...newProblem, score: Number(e.target.value) })}
+              onWheel={(e) => e.currentTarget.blur()}
+              min={0}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="constraintLimit" className={labelClass}>
+              Min Similarity (%)
+            </label>
+            <input
+              id="constraintLimit"
+              type="number"
+              className={inputClass}
+              placeholder="0 - 100"
+              value={newProblem.constraintLimit}
+              onChange={(e) =>
+                setNewProblem({ ...newProblem, constraintLimit: Number(e.target.value) })
+              }
+              onWheel={(e) => e.currentTarget.blur()}
+              min={0}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="description" className={labelClass}>
+            Description
+          </label>
+          <textarea
+            id="description"
+            rows={3}
+            className={`${inputClass} resize-y`}
+            placeholder="Describe the problem statement, input/output format, and constraints..."
+            value={newProblem.description}
+            onChange={(e) => setNewProblem({ ...newProblem, description: e.target.value })}
+          />
+        </div>
+
+        <div>
+          <label className={labelClass}>Base Code File (optional for normal mode, required for FIASCOde)</label>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="file"
+              accept=".js,.py,.txt,.java,.cpp,*"
+              className="text-xs text-zinc-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-zinc-700 file:bg-zinc-800 file:text-zinc-200 file:text-xs file:font-medium hover:file:bg-zinc-700 cursor-pointer"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const text = await file.text();
+                setNewProblem((prev) => ({ ...prev, codeBase: text }));
+              }}
+            />
+            {newProblem.codeBase && (
+              <span className="text-xs text-emerald-400 font-mono">
+                Loaded ({newProblem.codeBase.length} chars)
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Testcases */}
+        <div>
+          <div className="flex items-center justify-between mb-2">
+            <label className="text-xs font-medium text-zinc-400">
+              Testcases ({newProblem.testcases.length})
+            </label>
+            <button
+              type="button"
+              onClick={() =>
+                setNewProblem({
+                  ...newProblem,
+                  testcases: [...newProblem.testcases, { input: "", output: "" }],
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer"
+            >
+              + Add Testcase
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {newProblem.testcases.map((tc: AdminTestcase, idx: number) => (
+              <div key={idx} className="flex flex-col sm:flex-row gap-2 items-start">
+                <textarea
+                  rows={2}
+                  className={`${inputClass} font-mono text-xs flex-1`}
+                  placeholder={`Input ${idx + 1}`}
+                  value={tc.input}
+                  onChange={(e) => {
+                    const testcases = [...newProblem.testcases];
+                    testcases[idx].input = e.target.value;
+                    setNewProblem({ ...newProblem, testcases });
+                  }}
+                />
+                <textarea
+                  rows={2}
+                  className={`${inputClass} font-mono text-xs flex-1`}
+                  placeholder={`Expected Output ${idx + 1}`}
+                  value={tc.output}
+                  onChange={(e) => {
+                    const testcases = [...newProblem.testcases];
+                    testcases[idx].output = e.target.value;
+                    setNewProblem({ ...newProblem, testcases });
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const testcases = newProblem.testcases.filter((_: AdminTestcase, i: number) => i !== idx);
+                    setNewProblem({
+                      ...newProblem,
+                      testcases: testcases.length ? testcases : [{ input: "", output: "" }],
+                    });
+                  }}
+                  disabled={newProblem.testcases.length === 1}
+                  className="px-2.5 py-2 rounded-lg border border-zinc-800 hover:border-rose-500/40 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-300 text-xs disabled:opacity-30 cursor-pointer"
+                  title="Remove testcase"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-1">
+          <button
+            type="button"
+            onClick={handleProblemSave}
+            className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition cursor-pointer"
+          >
+            {editProblemId ? "Update Problem" : "Save Problem"}
+          </button>
+        </div>
+      </div>
+
+      {/* Filtered Problems List */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold text-white">
+            {selectedContestId === "practice"
+              ? `Unassigned Problems (${filteredProblems.length})`
+              : `Contest Problems (${filteredProblems.length})`}
+          </h3>
+          <select
+            className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+            value={selectedContestId}
+            onChange={(e) => setSelectedContestId(e.target.value)}
+          >
+            <option value="practice">Unassigned Problems</option>
+            {contests.map((contest) => (
+              <option key={contest.id || contest._id} value={contest.id || contest._id}>
+                {contest.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {filteredProblems.length === 0 ? (
+          <div className="p-8 text-center text-xs text-zinc-500">
+            No problems in this filter.
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-800/70">
+            {filteredProblems.map((problem) => (
+              <div
+                key={problem.id}
+                className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-900/70 transition-colors"
+              >
+                <div>
+                  <div className="text-sm font-medium text-white">{problem.title}</div>
+                  <div className="text-xs text-zinc-400 font-mono mt-0.5">
+                    {problem.score} pts • Min Similarity: {problem.constraintLimit}%
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleEditProblem(problem)}
+                    className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-xs font-medium text-zinc-200 cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteProblem(problem.id)}
+                    className="px-3 py-1.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/10 text-xs font-medium text-rose-300 cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Assign Problems to Contests */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-zinc-800">
+          <h3 className="text-sm font-semibold text-white">Assign Problems to Contests</h3>
+        </div>
+        {problems.length === 0 ? (
+          <div className="p-8 text-center text-xs text-zinc-500">No problems created yet.</div>
+        ) : (
+          <div className="divide-y divide-zinc-800/70 max-h-[380px] overflow-y-auto">
+            {problems.map((problem) => {
+              const hasSelection =
+                problemContestSelections[problem.id] &&
+                problemContestSelections[problem.id].size > 0;
+              return (
+                <div
+                  key={problem.id}
+                  className="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-white truncate">{problem.title}</div>
+                    <div className="text-[11px] text-zinc-500 font-mono">{problem.score} pts</div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {contests.map((contest) => {
+                      const contestId = contest.id || contest._id;
+                      const isAssigned = isProblemAssignedToContest(problem.id, contestId);
+                      const isSelected =
+                        problemContestSelections[problem.id]?.has(contestId) || false;
+
+                      return (
+                        <label
+                          key={contestId}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer select-none transition ${
+                            isAssigned
+                              ? "bg-zinc-900 border-zinc-800 text-zinc-500 cursor-default"
+                              : isSelected
+                              ? "bg-indigo-600/20 border-indigo-500 text-indigo-200"
+                              : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={isAssigned}
+                            checked={isAssigned || isSelected}
+                            onChange={() => toggleProblemContestSelection(problem.id, contestId)}
+                            className="accent-indigo-500"
+                          />
+                          <span>{contest.name}</span>
+                        </label>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      disabled={!hasSelection}
+                      onClick={() => handleAssignProblemToContests(problem.id)}
+                      className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition cursor-pointer disabled:bg-zinc-800 disabled:text-zinc-500 disabled:cursor-not-allowed"
+                    >
+                      Assign
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   );
 
   const renderContestSection = () => (
-    <section className="mb-12">
-      <h2 className="text-2xl font-semibold mb-4 text-white">🏆 Manage Contests</h2>
-
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-6">
-        <input
-          className="p-2 bg-zinc-900 text-white rounded"
-          placeholder="Name"
-          value={newContest.name}
-          onChange={(e) => setNewContest({ ...newContest, name: e.target.value })}
-        />
-
-        <div>
-          <label className="block mb-1 text-white font-semibold">Start Date & Time</label>
-          <DatePicker
-            selected={newContest.start}
-            onChange={(date) => setNewContest((prev) => ({ ...prev, start: date }))}
-            showTimeSelect
-            timeIntervals={15}
-            dateFormat="yyyy-MM-dd HH:mm"
-            className="p-2 bg-zinc-900 text-white rounded w-full"
-            placeholderText="Select start date & time"
-          />
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold text-white">
+            {editContestId ? "Edit Contest" : "Create Contest"}
+          </h2>
+          {editContestId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditContestId(null);
+                setNewContest({ id: "", name: "", start: null, end: null, password: "", duration: 0 });
+              }}
+              className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+            >
+              Cancel Edit
+            </button>
+          )}
         </div>
 
-        <div>
-          <label className="block mb-1 text-white font-semibold">End Date & Time</label>
-          <DatePicker
-            selected={newContest.end}
-            onChange={(date) => setNewContest((prev) => ({ ...prev, end: date }))}
-            showTimeSelect
-            timeIntervals={15}
-            dateFormat="yyyy-MM-dd HH:mm"
-            className="p-2 bg-zinc-900 text-white rounded w-full"
-            placeholderText="Select end date & time"
-          />
-        </div>
-        <div>
-          <label className="block mb-1 text-white font-semibold">Duration (minutes)</label>
-          <input
-            type="number"
-            min={0}
-            value={newContest.duration}
-            onChange={(e) =>
-              setNewContest((prev) => ({ ...prev, duration: Number(e.target.value) }))
-            }
-            className="p-2 bg-zinc-900 text-white rounded w-full"
-            placeholder="Enter contest duration"
-          />
-        </div>
-        <div>
-          <label className="block mb-1 text-white font-semibold">Contest Password</label>
-          <input
-            type="password"
-            value={newContest.password}
-            onChange={(e) =>
-              setNewContest((prev) => ({ ...prev, password: e.target.value }))
-            }
-            placeholder="Enter contest password"
-            className="p-2 bg-zinc-900 text-white rounded w-full"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className={labelClass}>Contest Name</label>
+            <input
+              className={inputClass}
+              placeholder="Weekly Round #1"
+              value={newContest.name}
+              onChange={(e) => setNewContest({ ...newContest, name: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className={labelClass}>Start Date & Time</label>
+            <DatePicker
+              selected={newContest.start instanceof Date ? newContest.start : newContest.start ? new Date(newContest.start) : null}
+              onChange={(date) => setNewContest((prev) => ({ ...prev, start: date }))}
+              showTimeSelect
+              timeIntervals={15}
+              dateFormat="yyyy-MM-dd HH:mm"
+              className={inputClass}
+              placeholderText="Select start"
+            />
+          </div>
+
+          <div>
+            <label className={labelClass}>End Date & Time</label>
+            <DatePicker
+              selected={newContest.end instanceof Date ? newContest.end : newContest.end ? new Date(newContest.end) : null}
+              onChange={(date) => setNewContest((prev) => ({ ...prev, end: date }))}
+              showTimeSelect
+              timeIntervals={15}
+              dateFormat="yyyy-MM-dd HH:mm"
+              className={inputClass}
+              placeholderText="Select end"
+            />
+          </div>
+
+          <div>
+            <label className={labelClass}>Duration (minutes)</label>
+            <input
+              type="number"
+              min={0}
+              value={newContest.duration}
+              onChange={(e) =>
+                setNewContest((prev) => ({ ...prev, duration: Number(e.target.value) }))
+              }
+              className={inputClass}
+              placeholder="60"
+            />
+          </div>
+
+          <div>
+            <label className={labelClass}>Access Password (optional)</label>
+            <input
+              type="password"
+              value={newContest.password}
+              onChange={(e) =>
+                setNewContest((prev) => ({ ...prev, password: e.target.value }))
+              }
+              placeholder="Leave blank if open"
+              className={inputClass}
+            />
+          </div>
         </div>
 
-
-        <div></div>
-
-        <button
-          onClick={handleContestSave}
-          className="bg-green-600 hover:bg-green-700 px-4 py-2 rounded text-white"
-        >
-          {editContestId ? "Update Contest" : "Add Contest"}
-        </button>
+        <div className="mt-4 flex justify-end">
+          <button
+            type="button"
+            onClick={handleContestSave}
+            className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition cursor-pointer"
+          >
+            {editContestId ? "Update Contest" : "Create Contest"}
+          </button>
+        </div>
       </div>
 
-      <ul className="space-y-2">
+      <div className="space-y-3">
         {contests.map((contest) => (
-          <li
+          <div
             key={contest.id || contest._id}
-            className="bg-zinc-800 text-white p-3 rounded flex flex-col md:flex-row md:justify-between md:items-center"
+            className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5 flex flex-col gap-3"
           >
-            <div>
-              <strong>{contest.name}</strong> — {new Date(contest.start).toLocaleString()} to{" "}
-              {new Date(contest.end).toLocaleString()}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-white">{contest.name}</h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {new Date(contest.start).toLocaleString()} — {new Date(contest.end).toLocaleString()}
+                  {contest.duration ? ` • ${contest.duration} min` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleEditContest(contest)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-xs font-medium text-zinc-200 cursor-pointer"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteContest(contest.id || contest._id)}
+                  className="px-3 py-1.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/10 text-xs font-medium text-rose-300 cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
             </div>
-            <div className="mt-2 md:mt-0">
+
+            <div className="pt-2 border-t border-zinc-800/80">
               {contest.problems && contest.problems.length > 0 ? (
-                <details className="cursor-pointer bg-zinc-700 rounded p-2">
-                  <summary className="font-semibold text-sm mb-1 text-white">
-                    Problems ({contest.problems.length})
-                  </summary>
-                  <ul className="list-decimal list-inside max-h-48 overflow-auto text-sm">
-                    {contest.problems.map((pid) => {
-                      const problem = problems.find((p) => p.id === pid);
-                      return (
-                        <li key={pid} className="flex justify-between items-center">
-                          <span>{problem ? problem.title : `Unknown Problem: ${pid}`}</span>
-                          {problem && (
-                            <button
-                              onClick={() => handleRemoveProblemFromContest(contest.id || contest._id, pid)}
-                              className="ml-4 bg-red-600 hover:bg-red-700 text-white px-2 py-0.5 rounded text-xs"
-                              title="Remove Problem from Contest"
-                            >
-                              Remove
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </details>
+                <div className="flex flex-wrap gap-2">
+                  {contest.problems.map((pid: string) => {
+                    const problem = problems.find((p) => p.id === pid);
+                    return (
+                      <span
+                        key={pid}
+                        className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-300"
+                      >
+                        <span>{problem ? problem.title : pid}</span>
+                        {problem && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveProblemFromContest(contest.id || contest._id, pid)}
+                            className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                            title="Remove problem from contest"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
               ) : (
-                <span className="text-sm italic text-gray-400">No problems assigned</span>
+                <span className="text-xs text-zinc-500 italic">No problems assigned</span>
               )}
             </div>
-            <div className="space-x-2 mt-2 md:mt-0">
-              <button
-                onClick={() => handleEditContest(contest)}
-                className="bg-yellow-600 hover:bg-yellow-700 px-2 py-1 rounded"
-              >
-                Edit
-              </button>
-              <button
-                onClick={() => handleDeleteContest(contest.id || contest._id)}
-                className="bg-red-600 hover:bg-red-700 px-2 py-1 rounded"
-              >
-                Delete
-              </button>
-            </div>
-          </li>
+          </div>
         ))}
-      </ul>
-    </section>
+      </div>
+    </div>
   );
 
   return (
-    <div className="min-h-screen bg-black text-white p-10">
-      <h1 className="text-4xl font-bold mb-8 text-center text-white">🛠 Admin Dashboard</h1>
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
+      {/* Top Bar */}
+      <header className="border-b border-zinc-800 bg-zinc-950/90 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="font-bold tracking-tight text-white">
+              FIASCO<span className="text-indigo-400">de</span>
+            </span>
+            <span className="text-zinc-700">/</span>
+            <span className="text-sm font-medium text-zinc-300">Admin</span>
+          </div>
 
-      {/* AI Assistance Toggle */}
-      <div className="flex justify-center mb-6">
-        <button
-          onClick={toggleAiAssistance}
-          disabled={aiToggleLoading}
-          className={`px-4 py-2 rounded ${aiAssistanceEnabled ? "bg-green-600" : "bg-red-600"
-            } ${aiToggleLoading ? "opacity-50 cursor-not-allowed" : ""}`}
-          title="Toggle AI Assistance for Code Editor users"
-        >
-          {aiToggleLoading ? "Updating..." : (aiAssistanceEnabled ? "Disable AI Assistance" : "Enable AI Assistance")}
-        </button>
-      </div>
+          <div className="flex items-center gap-3">
+            {/* AI Hint Toggle */}
+            <button
+              type="button"
+              onClick={toggleAiAssistance}
+              disabled={aiToggleLoading}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer disabled:opacity-50 ${
+                aiAssistanceEnabled
+                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                  : "bg-zinc-900 border-zinc-800 text-zinc-400"
+              }`}
+              title="Toggle AI Assistance for Code Editor users"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  aiAssistanceEnabled ? "bg-emerald-400" : "bg-zinc-500"
+                }`}
+              />
+              <span>AI Hints: {aiAssistanceEnabled ? "On" : "Off"}</span>
+            </button>
 
-      {/* View tabs */}
-      <div className="flex justify-center gap-6 mb-8">
-        <button
-          onClick={() => setView("users")}
-          className={`px-4 py-2 rounded ${view === "users" ? "bg-indigo-600" : "bg-zinc-800"}`}
-        >
-          Users
-        </button>
-        <button
-          onClick={() => setView("problems")}
-          className={`px-4 py-2 rounded ${view === "problems" ? "bg-blue-600" : "bg-zinc-800"}`}
-        >
-          Problems
-        </button>
-        <button
-          onClick={() => setView("contests")}
-          className={`px-4 py-2 rounded ${view === "contests" ? "bg-green-600" : "bg-zinc-800"}`}
-        >
-          Contests
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={() => navigate("/editor?isAdminTest=true")}
+              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition cursor-pointer"
+            >
+              Test Editor →
+            </button>
 
-      {/* Error message */}
-      {error && <div className="bg-red-600 text-white p-3 mb-6 rounded text-center">{error}</div>}
+            <button
+              type="button"
+              onClick={() => auth?.logout?.()}
+              className="px-3 py-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 text-xs font-medium text-zinc-300 transition cursor-pointer"
+            >
+              Logout
+            </button>
+          </div>
+        </div>
+      </header>
 
-      {/* View sections */}
-      {view === "users"
-        ? renderUserSection()
-        : view === "problems"
+      <main className="max-w-6xl w-full mx-auto px-6 py-8 flex-1">
+        {/* Segmented Navigation Tabs */}
+        <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
+          <div className="inline-flex p-1 rounded-xl bg-zinc-900 border border-zinc-800">
+            {(["users", "problems", "contests"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setView(tab)}
+                className={`px-4 py-1.5 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${
+                  view === tab
+                    ? "bg-zinc-800 text-white shadow-sm"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {error && (
+          <div className="mb-6 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+            {error}
+          </div>
+        )}
+
+        {view === "users"
+          ? renderUserSection()
+          : view === "problems"
           ? renderProblemSection()
           : renderContestSection()}
+      </main>
     </div>
   );
 }

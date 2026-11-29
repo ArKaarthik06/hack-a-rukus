@@ -28,7 +28,7 @@ export const ContestSessionProvider: React.FC<{ children: ReactNode }> = ({ chil
     };
 
     updateTimer();
-    const intervalId = setInterval(updateTimer, 60000);
+    const intervalId = setInterval(updateTimer, 1000);
 
     return () => clearInterval(intervalId);
   }, [sessionStartTime, sessionDuration]);
@@ -38,7 +38,7 @@ export const ContestSessionProvider: React.FC<{ children: ReactNode }> = ({ chil
     if (timeLeft === 0) {
       alert("Session expired. Logging out.");
       clearSession();
-      window.location.href = "/logout"; // Adjust as your logout URL
+      window.location.href = "/";
     }
   }, [timeLeft]);
 

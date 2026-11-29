@@ -1,2 +1,82 @@
 @import "tailwindcss";
 @tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: #09090b;
+    color: #f4f4f5;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.55);
+}
+
+/* Dark theme overrides for react-datepicker */
+.react-datepicker {
+  background-color: #18181b !important;
+  border: 1px solid #27272a !important;
+  color: #f4f4f5 !important;
+  font-family: "Inter", sans-serif !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden;
+}
+
+.react-datepicker__header {
+  background-color: #09090b !important;
+  border-bottom: 1px solid #27272a !important;
+}
+
+.react-datepicker__current-month,
+.react-datepicker-time__header,
+.react-datepicker__day-name {
+  color: #e4e4e7 !important;
+}
+
+.react-datepicker__day,
+.react-datepicker__time-list-item {
+  color: #d4d4d8 !important;
+}
+
+.react-datepicker__day:hover,
+.react-datepicker__time-list-item:hover {
+  background-color: #27272a !important;
+  color: #ffffff !important;
+}
+
+.react-datepicker__day--selected,
+.react-datepicker__day--keyboard-selected,
+.react-datepicker__time-list-item--selected {
+  background-color: #4f46e5 !important;
+  color: #ffffff !important;
+}
+
+.react-datepicker__time-container,
+.react-datepicker__time-box,
+.react-datepicker__time-list {
+  background-color: #18181b !important;
+  border-left-color: #27272a !important;
+}

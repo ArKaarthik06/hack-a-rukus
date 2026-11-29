@@ -1,75 +1,71 @@
+import { authFetch } from "./apiClient";
 
 const API_BASE = `${import.meta.env.VITE_BACKEND_IP}/api/users`;
 
-// CREATE a new user
 export function addUser(userData) {
-    return fetch(API_BASE, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(userData),
+  return authFetch(API_BASE, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(userData),
+  }).then((res) => {
+    if (!res.ok) throw new Error("Failed to create user");
+    return res.json();
+  });
+}
+
+export function readUser(userId) {
+  return authFetch(`${API_BASE}/${encodeURIComponent(userId)}`)
+    .then((res) => {
+      if (res.ok) return res.json();
+      throw new Error("User not found");
+    })
+    .catch((err) => {
+      console.error("Error reading user:", err);
     });
 }
 
-// READ one user by ID
-export function readUser(userId) {
-    return fetch(`${API_BASE}/${userId}`)
-        .then((res) => {
-            if (res.ok) return res.json();
-            throw new Error("User not found");
-        })
-        .catch((err) => {
-            console.error("Error reading user:", err);
-        });
-}
-
-// READ all users
 export function readUsers() {
-    return fetch(API_BASE, {credentials: "include"})
-        .then((res) => {
-            if (res.ok) return res.json();
-            throw new Error("Failed to fetch users");
-        });
+  return authFetch(API_BASE).then((res) => {
+    if (res.ok) return res.json();
+    throw new Error("Failed to fetch users");
+  });
 }
 
-// UPDATE user by ID
 export function updateUser(userId, updatedData) {
-    return fetch(`${API_BASE}/${userId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(updatedData),
+  return authFetch(`${API_BASE}/${encodeURIComponent(userId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(updatedData),
+  })
+    .then((res) => {
+      if (res.ok) return res.json();
+      throw new Error("Failed to update");
     })
-        .then((res) => {
-            if (res.ok) return res.json();
-            throw new Error("Failed to update");
-        })
-        .catch((err) => {
-            console.error("Error updating user:", err);
-        });
+    .catch((err) => {
+      console.error("Error updating user:", err);
+      throw err;
+    });
 }
 
-// DELETE user by ID
 export function deleteUser(userId) {
-    return fetch(`${API_BASE}/${userId}`, {
-        method: "DELETE",
-        credentials: "include",
+  return authFetch(`${API_BASE}/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  })
+    .then((res) => {
+      if (res.ok) return res.json();
+      throw new Error("Failed to delete");
     })
-        .then((res) => {
-            if (res.ok) return res.json();
-            throw new Error("Failed to delete");
-        })
-        .catch((err) => {
-            console.error("Error deleting user:", err);
-        });
+    .catch((err) => {
+      console.error("Error deleting user:", err);
+      throw err;
+    });
 }
 
-// PATCH update user's contest field
 export function updateUserContest(userId, contestId) {
-  return fetch(`${API_BASE}/${userId}`, {
+  return authFetch(`${API_BASE}/${encodeURIComponent(userId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({ contest: contestId}),
+    body: JSON.stringify({ contest: contestId }),
   })
     .then((res) => {
       if (!res.ok) throw new Error("Failed to update user contest");

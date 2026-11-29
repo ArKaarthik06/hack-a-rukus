@@ -1,97 +1,133 @@
-const { spawn } = require('child_process');
-const path = require('path');
-const { performance } = require('perf_hooks');
-const fs = require('fs/promises'); // for async unlink
+import path from 'path';
+import { performance } from 'perf_hooks';
+import fs from 'fs/promises';
+import { hasNativeCommand, toWslPath, spawnTool } from './wslHelper.js';
 
-const outputPath = path.join(__dirname, 'outputs'); // only your submit handler writes files here
+const MAX_OUTPUT_BYTES = 256 * 1024;
+const outputPath = path.join(path.resolve(), 'outputs');
 
-const executeCpp = (filepath, input = '', timeoutMs = 5000) => {
+export const compileCpp = async (filepath) => {
+  await fs.mkdir(outputPath, { recursive: true });
+  const useWsl = !hasNativeCommand('g++');
   const jobID = path.basename(filepath, path.extname(filepath));
-  // No output file; compiled executable will be cleaned up after run
-
-  // Use .exe extension for Windows executables
-  const executableName = process.platform === 'win32' ? `${jobID}.exe` : jobID;
+  const executableName = !useWsl && process.platform === 'win32' ? `${jobID}.exe` : jobID;
   const executablePath = path.join(outputPath, executableName);
 
+  const srcArg = useWsl ? toWslPath(filepath) : filepath;
+  const outArg = useWsl ? toWslPath(executablePath) : executablePath;
+
   return new Promise((resolve) => {
-    const startTime = performance.now();
-
-    // Step 1: Compile the source file
-    const compile = spawn('g++', [filepath, '-o', executablePath]);
-
+    const compile = spawnTool('g++', [srcArg, '-O2', '-o', outArg], {
+      useWsl,
+      timeoutSeconds: 15,
+    });
     let compileErrors = '';
 
     compile.stderr.on('data', (data) => {
-      compileErrors += data.toString();
+      if (compileErrors.length < MAX_OUTPUT_BYTES) {
+        compileErrors += data.toString().slice(0, MAX_OUTPUT_BYTES - compileErrors.length);
+      }
     });
 
     compile.on('close', (code) => {
       if (code !== 0) {
-        // Compilation failed, no files created logs needed
-        return resolve({ error: 'Compilation Failed', detail: compileErrors.trim() });
+        return resolve({
+          error: 'Compilation Failed',
+          verdict: 'Compilation Error',
+          detail: compileErrors.trim(),
+        });
       }
-
-      // Step 2: Run the compiled executable
-      const runOptions = process.platform === 'win32' ? { shell: true } : {};
-      const run = spawn(executablePath, [], runOptions);
-
-      let stdout = '';
-      let stderr = '';
-      let isTimeout = false;
-
-      const timeout = setTimeout(() => {
-        isTimeout = true;
-        run.kill('SIGKILL');
-        return resolve({ error: 'Time Limit Exceeded' });
-      }, timeoutMs);
-
-      if (input) {
-        run.stdin.write(input);
-      }
-      run.stdin.end();
-
-      run.stdout.on('data', (data) => {
-        stdout += data.toString();
-      });
-
-      run.stderr.on('data', (data) => {
-        stderr += data.toString();
-      });
-
-      run.on('close', async (exitCode) => {
-        clearTimeout(timeout);
-        if (isTimeout) return;
-
-        const endTime = performance.now();
-        const timeTaken = +(endTime - startTime).toFixed(2);
-
-        const resourceUsage = process.resourceUsage();
-        const memoryUsedKb = resourceUsage.rss / 1024;
-
-        // Cleanup compiled executable file
-        try {
-          await fs.unlink(executablePath);
-        } catch (e) {
-          console.error("Failed to delete executable:", executablePath, e);
-        }
-
-        if (exitCode !== 0) {
-          return resolve({ error: 'Runtime Error', detail: stderr.trim(), time: timeTaken, memory: memoryUsedKb });
-        } else {
-          return resolve({ output: stdout.trim(), time: timeTaken, memory: memoryUsedKb });
-        }
-      });
-
-      run.on('error', (err) => {
-        clearTimeout(timeout);
-        return resolve({ error: 'Execution Failed', detail: err.message });
-      });
+      return resolve({ executablePath, useWsl });
     });
 
     compile.on('error', (err) => {
-      return resolve({ error: 'Compilation Failed', detail: err.message });
+      return resolve({
+        error: 'Compilation Failed',
+        verdict: 'Compilation Error',
+        detail: err.message,
+      });
     });
   });
 };
 
-module.exports = { executeCpp };
+export const runCppBinary = (executablePath, input = '', timeoutMs = 5000, useWsl = !hasNativeCommand('g++')) => {
+  return new Promise((resolve) => {
+    const startTime = performance.now();
+    let timedOut = false;
+    let settled = false;
+
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(payload);
+    };
+
+    const target = useWsl ? toWslPath(executablePath) : executablePath;
+    const run = spawnTool(target, [], {
+      useWsl,
+      timeoutSeconds: Math.ceil(timeoutMs / 1000),
+    });
+    let stdout = '';
+    let stderr = '';
+
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      run.kill('SIGKILL');
+      finish({ error: 'Time Limit Exceeded', verdict: 'Time Limit Exceeded' });
+    }, timeoutMs);
+
+    if (input) {
+      run.stdin.write(input);
+    }
+    run.stdin.end();
+
+    run.stdout.on('data', (data) => {
+      if (stdout.length < MAX_OUTPUT_BYTES) {
+        stdout += data.toString().slice(0, MAX_OUTPUT_BYTES - stdout.length);
+      }
+    });
+
+    run.stderr.on('data', (data) => {
+      if (stderr.length < MAX_OUTPUT_BYTES) {
+        stderr += data.toString().slice(0, MAX_OUTPUT_BYTES - stderr.length);
+      }
+    });
+
+    run.on('close', (exitCode) => {
+      if (timedOut) return;
+      const endTime = performance.now();
+      const timeTaken = +(endTime - startTime).toFixed(2);
+      const memoryUsedKb = process.resourceUsage().rss / 1024;
+
+      if (exitCode === 124 || exitCode === 137) {
+        return finish({ error: 'Time Limit Exceeded', verdict: 'Time Limit Exceeded', time: timeTaken });
+      }
+      if (exitCode !== 0) {
+        finish({
+          error: 'Runtime Error',
+          verdict: 'Runtime Error',
+          detail: stderr.trim(),
+          time: timeTaken,
+          memory: memoryUsedKb,
+        });
+      } else {
+        finish({ output: stdout.trim(), time: timeTaken, memory: memoryUsedKb });
+      }
+    });
+
+    run.on('error', (err) => {
+      finish({ error: 'Execution Failed', verdict: 'Runtime Error', detail: err.message });
+    });
+  });
+};
+
+export const executeCpp = async (filepath, input = '', timeoutMs = 5000) => {
+  const compiled = await compileCpp(filepath);
+  if (compiled.error) return compiled;
+  try {
+    return await runCppBinary(compiled.executablePath, input, timeoutMs, compiled.useWsl);
+  } finally {
+    await fs.unlink(compiled.executablePath).catch(() => {});
+  }
+};

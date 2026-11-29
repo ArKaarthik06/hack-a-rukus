@@ -1,175 +1,190 @@
 import express from "express";
 import cors from "cors";
-import axios from "axios";
 import { generateFile } from "./generateFile.js";
 import { executePy } from "./executePy.js";
-import { executeJava } from "./executeJava.js";
-import { executeCpp } from "./executeCpp.js";
+import { executeJava, compileJava, runJavaClass } from "./executeJava.js";
+import { executeCpp, compileCpp, runCppBinary } from "./executeCpp.js";
 import fs from "fs/promises";
 import fsSync from "fs";
 import path from "path";
 import { v4 as uuidv4 } from "uuid";
 
 const compiler = express();
+const PORT = process.env.PORT || 5175;
 
-// Middleware
 compiler.use(cors());
 compiler.use(express.urlencoded({ extended: true }));
-compiler.use(express.json());
+compiler.use(express.json({ limit: "1mb" }));
 
-// Output directory for submission logs
 const outputPath = path.join(path.resolve(), "outputs");
 if (!fsSync.existsSync(outputPath)) {
   fsSync.mkdirSync(outputPath, { recursive: true });
 }
 
-// Submissions source code save directory
 const submissionsDir = path.join(path.resolve(), "submissions");
 if (!fsSync.existsSync(submissionsDir)) {
   fsSync.mkdirSync(submissionsDir, { recursive: true });
 }
 
-// Function to return executor based on language
-function getExecutor(format) {
-  switch (format.toLowerCase()) {
-    case "py":
-    case "python":
-      return executePy;
-    case "java":
-      return executeJava;
-    case "cpp":
-    case "c++":
-      return executeCpp;
-    default:
-      return null;
-  }
+function normalizeLang(format = "") {
+  const lang = format.toLowerCase();
+  if (lang === "py" || lang === "python") return "py";
+  if (lang === "cpp" || lang === "c++") return "cpp";
+  if (lang === "java") return "java";
+  return null;
 }
 
-// POST /submit endpoint: run all testcases and save output logs ONLY, no submission API call
+compiler.get("/health", (req, res) => {
+  res.json({ status: "ok", service: "online-judge-compiler" });
+});
+
 compiler.post("/submit", async (req, res) => {
-  const { format, code, problemId, userId, contestId, userName, testcases } = req.body;
+  const { format, code, problemId, userId, testcases } = req.body;
 
   if (!code) return res.status(400).json({ success: false, error: "Code not provided" });
   if (!problemId) return res.status(400).json({ success: false, error: "Problem ID not provided" });
   if (!userId) return res.status(400).json({ success: false, error: "User ID not provided" });
 
-  const executor = getExecutor(format);
-  if (!executor) return res.status(400).json({ success: false, error: `Unsupported language: ${format}` });
+  const lang = normalizeLang(format);
+  if (!lang) return res.status(400).json({ success: false, error: `Unsupported language: ${format}` });
 
   if (!testcases || !testcases.length) {
     return res.status(400).json({ success: false, error: "No testcases found for the problem" });
   }
 
+  let filepath;
+  let compiledArtifact = null;
+
   try {
-    // Generate unique temp source code file with generated uuid
-    const { filepath, uuid } = await generateFile(format, code);
+    const generated = await generateFile(lang, code);
+    filepath = generated.filepath;
+    const uuid = generated.uuid;
 
     let totalTime = 0;
-    let hasError = false;
-    let failReason = null;
+    let finalResult = "Accepted";
     let failOutput = null;
 
-    // Run all testcases sequentially
-    for (let i = 0; i < testcases.length; i++) {
-      const testcase = testcases[i];
-      const inputStr = testcase.input || "";
-      const expectedOutput = (testcase.output || "").trim().replace(/\r\n/g, "\n");
-
-      const result = await executor(filepath, inputStr);
-
-      totalTime += result.time || 0;
-      let actualOutput = "";
-      if (result.error) {
-        actualOutput = result.error;
+    // Compile once before testcase loop for compiled languages
+    let runSingleCase;
+    if (lang === "cpp") {
+      const compiled = await compileCpp(filepath);
+      if (compiled.error) {
+        finalResult = compiled.verdict || "Compilation Error";
+        failOutput = compiled.detail || compiled.error;
       } else {
-        actualOutput = (result.output || "").trim().replace(/\r\n/g, "\n");
+        compiledArtifact = { type: "cpp", path: compiled.executablePath };
+        runSingleCase = (inputStr) => runCppBinary(compiled.executablePath, inputStr, 5000, compiled.useWsl);
       }
+    } else if (lang === "java") {
+      const compiled = await compileJava(filepath);
+      if (compiled.error) {
+        finalResult = compiled.verdict || "Compilation Error";
+        failOutput = compiled.detail || compiled.error;
+        if (compiled.workDir) {
+          compiledArtifact = { type: "java", path: compiled.workDir };
+        }
+      } else {
+        compiledArtifact = { type: "java", path: compiled.workDir };
+        runSingleCase = (inputStr) => runJavaClass(compiled.workDir, compiled.className, inputStr, 5000, compiled.useWsl);
+      }
+    } else {
+      runSingleCase = (inputStr) => executePy(filepath, inputStr);
+    }
 
+    if (runSingleCase) {
+      for (let i = 0; i < testcases.length; i++) {
+        const testcase = testcases[i];
+        const inputStr = testcase.input || "";
+        const expectedOutput = (testcase.output || "").trim().replace(/\r\n/g, "\n");
 
-      if (actualOutput !== expectedOutput) {
-        hasError = true;
-        failReason = `Wrong Answer on Testcase ${i + 1}`;
-        failOutput = `Expected:\n${expectedOutput}\nGot:\n${actualOutput}`;
-        break;
+        const result = await runSingleCase(inputStr);
+        totalTime += result.time || 0;
+
+        if (result.error) {
+          finalResult = result.verdict || "Runtime Error";
+          failOutput = `Testcase ${i + 1}: ${result.error}${result.detail ? `\n${result.detail}` : ""}`;
+          break;
+        }
+
+        const actualOutput = (result.output || "").trim().replace(/\r\n/g, "\n");
+        if (actualOutput !== expectedOutput) {
+          finalResult = "Wrong Answer";
+          failOutput = `Wrong Answer on Testcase ${i + 1}\nExpected:\n${expectedOutput}\nGot:\n${actualOutput}`;
+          break;
+        }
       }
     }
 
-    // Determine final verdict and score
-    const finalResult = hasError
-      ? failReason.startsWith("Wrong Answer")
-        ? "Wrong Answer"
-        : "Runtime Error"
-      : "Accepted";
-
-    // Since the compiler does not fetch the problem’s score here, you can send 0 or handle it upstream
-    const finalScore = 0;
-
-    // Save output log **only for submissions**
+    const hasError = finalResult !== "Accepted";
     const outputFilePath = path.join(outputPath, `${uuid}.out`);
     const outputLog = hasError ? `${finalResult}\n\n${failOutput || ""}` : "All testcases passed!";
     await fs.writeFile(outputFilePath, outputLog);
 
-    // Save submitted source code file permanently
-    const savedSourcePath = path.join(submissionsDir, `${uuid}.${format}`);
+    const savedSourcePath = path.join(submissionsDir, `${uuid}.${lang}`);
     await fs.copyFile(filepath, savedSourcePath);
 
-    // Cleanup temporary source file (do not delete saved source file)
-    try {
-      await fs.unlink(filepath);
-    } catch (cleanupErr) {
-      console.error("Error deleting temp source file:", cleanupErr);
-    }
     if (hasError) {
-      return res.json({ success: false, error: finalResult, detail: failOutput, uuid, totalTime, finalScore, finalResult });
-    } else {
-      return res.json({ success: true, output: "All testcases passed!", uuid, totalTime, finalScore, finalResult });
+      return res.json({
+        success: false,
+        error: finalResult,
+        detail: failOutput,
+        uuid,
+        totalTime,
+        finalScore: 0,
+        finalResult,
+      });
     }
+
+    return res.json({
+      success: true,
+      output: "All testcases passed!",
+      uuid,
+      totalTime,
+      finalScore: 0,
+      finalResult,
+    });
   } catch (error) {
     console.error("Error in /submit:", error);
-    return res.status(500).json({ success: false, error: "Internal server error", detail: error.message || "Unknown error" });
+    return res.status(500).json({
+      success: false,
+      error: "Internal server error",
+      detail: error.message || "Unknown error",
+    });
+  } finally {
+    if (filepath) {
+      await fs.unlink(filepath).catch(() => {});
+    }
+    if (compiledArtifact?.type === "cpp") {
+      await fs.unlink(compiledArtifact.path).catch(() => {});
+    } else if (compiledArtifact?.type === "java") {
+      await fs.rm(compiledArtifact.path, { recursive: true, force: true }).catch(() => {});
+    }
   }
 });
 
-// POST /run endpoint: run code once with optional input; no output file saved
 compiler.post("/run", async (req, res) => {
   const { format, code, input } = req.body;
-  const lang = (format || "").toLowerCase();
+  const lang = normalizeLang(format);
+  if (!lang) {
+    return res.status(400).json({ success: false, error: "Unsupported language" });
+  }
+  if (!code) {
+    return res.status(400).json({ success: false, error: "Code not provided" });
+  }
 
   const tempDir = path.resolve("./codes");
-  if (!fsSync.existsSync(tempDir)) {
-    fsSync.mkdirSync(tempDir, { recursive: true });
-  }
-  const uniqueId = uuidv4();
-  let filename;
-
-  switch (lang) {
-    case "py":
-    case "python":
-      filename = `run_${uniqueId}.py`;
-      break;
-    case "cpp":
-    case "c++":
-      filename = `run_${uniqueId}.cpp`;
-      break;
-    case "java":
-      filename = `run_${uniqueId}.java`;
-      break;
-    default:
-      return res.status(400).json({ success: false, error: "Unsupported language" });
-  }
-
-  const filePath = path.join(tempDir, filename);
+  await fs.mkdir(tempDir, { recursive: true });
+  const filePath = path.join(tempDir, `run_${uuidv4()}.${lang}`);
 
   try {
-    // Write source code to temp file
     await fs.writeFile(filePath, code);
 
     let result;
-    if (lang === "py" || lang === "python") {
+    if (lang === "py") {
       result = await executePy(filePath, input || "");
-    } else if (lang === "cpp" || lang === "c++") {
+    } else if (lang === "cpp") {
       result = await executeCpp(filePath, input || "");
-    } else if (lang === "java") {
+    } else {
       result = await executeJava(filePath, input || "");
     }
 
@@ -182,21 +197,15 @@ compiler.post("/run", async (req, res) => {
     console.error("Error running code:", err);
     return res.status(500).json({ success: false, error: "Internal server error", detail: err.message });
   } finally {
-    // Cleanup temp source file
-    try {
-      await fs.unlink(filePath);
-    } catch (cleanupErr) {
-      console.error("Error deleting temp run file:", cleanupErr);
-    }
+    await fs.unlink(filePath).catch(() => {});
   }
 });
 
-// Start server
-compiler.listen(5175, (error) => {
+compiler.listen(PORT, (error) => {
   if (error) {
     console.error("Error starting the server:", error);
   } else {
-    console.log("✅ Server started on port 5175");
+    console.log(`✅ Compiler server started on port ${PORT}`);
   }
 });
 

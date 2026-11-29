@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useContext } from "react";
+import React, { useEffect, useState, useContext, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { readUser } from "../api/users";
-import { readProblems, readProblem } from "../api/problems";
+import { readProblem } from "../api/problems";
 import { readContests } from "../api/contests";
 import { AuthContext } from "../api/authuser";
 import HeaderControls from "../components/HeaderControls";
@@ -14,7 +15,6 @@ import ContestRegisterPage from "./ContestPage";
 import SubmissionsPage from "./SubmissionsPage";
 import { submitCode, runCode } from "../api/compiler";
 import { useContestSession } from "../api/CreateSessionContext";
-
 import {
   fetchAiAssistanceEnabled,
   generateAIHint,
@@ -47,15 +47,46 @@ function diceCoefficient(str1: string, str2: string): number {
   return (2 * intersection) / total;
 }
 
-export default function CodeEditorPage() {
+const LANGUAGE_BOILERPLATES: Record<string, string> = {
+  py: "# Write your Python code here\n",
+  java: `public class Main {\n  public static void main(String[] args) {\n    // Write your Java code here\n  }\n}\n`,
+  cpp: `#include <iostream>\nusing namespace std;\n\nint main() {\n  // Write your C++ code here\n  return 0;\n}\n`,
+};
 
+interface TestcaseItem {
+  input: string;
+  output: string;
+}
+
+interface ProblemItem {
+  id: string;
+  title: string;
+  description: string;
+  score: number;
+  codeBase?: string;
+  constraintLimit?: number;
+  testcases?: TestcaseItem[];
+}
+
+interface ContestItem {
+  id: string;
+  _id?: string;
+  name?: string;
+  start?: string;
+  end?: string;
+  problems: string[];
+}
+
+export default function CodeEditorPage() {
+  const navigate = useNavigate();
   const [fiascode, setFiascode] = useState<boolean>(true);
-  const { user } = useContext(AuthContext);
+  const auth = useContext(AuthContext);
+  const { user, logout } = auth;
   const userId = user?.sub || "";
   const userName = user?.name || "";
 
-  const [problems, setProblems] = useState<any[]>([]);
-  const [contests, setContests] = useState<any[]>([]);
+  const [problems, setProblems] = useState<ProblemItem[]>([]);
+  const [contests, setContests] = useState<ContestItem[]>([]);
   const [userContestId, setUserContestId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -64,6 +95,7 @@ export default function CodeEditorPage() {
   const [OGcode, setOGCode] = useState<string>("");
   const [language, setLanguage] = useState<string>("py");
   const [output, setOutput] = useState<string>("");
+  const [outputStatus, setOutputStatus] = useState<"idle" | "success" | "error">("idle");
   const [input, setInput] = useState<string>("");
 
   const [similarityScore, setSimilarityScore] = useState<number>(0);
@@ -74,20 +106,27 @@ export default function CodeEditorPage() {
   const [showSubmissions, setSubmissions] = useState(false);
 
   const [codeInitialized, setCodeInitialized] = useState<boolean>(false);
-  //Admin testing privilege
   const [adminTestMode, setAdminTestMode] = useState(false);
-  const [testProblemId, setTestProblemId] = useState(null);
-  const [isAdmin, setIsAdmin] = useState(false);  // 👈 ADD THIS
-  const auth = useContext(AuthContext);
+  const [isAdmin, setIsAdmin] = useState(false);
 
-  // 👇 FIX: Move isAdmin to useEffect
+  // New clean workspace UI state
+  const [leftTab, setLeftTab] = useState<"problem" | "hint">("problem");
+  const [consoleTab, setConsoleTab] = useState<"input" | "output">("output");
+  const [consoleCollapsed, setConsoleCollapsed] = useState<boolean>(false);
+  const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const executionLockRef = useRef<boolean>(false);
+  const [lastSubmittedKey, setLastSubmittedKey] = useState<string>("");
+
+  // AI Assistance hooks
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiHint, setAiHint] = useState("");
+
   useEffect(() => {
-    if (auth?.type === "admin") {
-      setIsAdmin(true);
-    } else {
-      setIsAdmin(false);
-    }
+    setIsAdmin(auth?.type === "admin");
   }, [auth?.type]);
+
   const { timeLeft } = useContestSession();
 
   const formatTime = (): string => {
@@ -96,12 +135,7 @@ export default function CodeEditorPage() {
     const secs = timeLeft % 60;
     return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
   };
-  // AI Assistance hooks
-  const [aiEnabled, setAiEnabled] = useState(false);
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiHint, setAiHint] = useState("");
 
-  // Fetch AI Assistance enabled flag on userId change
   useEffect(() => {
     if (!userId) return;
     (async () => {
@@ -114,124 +148,95 @@ export default function CodeEditorPage() {
       }
     })();
   }, [userId]);
-  // Data fetch
-
-useEffect(() => {
-  if (!userId) return;
-  
-  async function fetchAllData() {
-    try {
-      const [userData, contestData] = await Promise.all([
-        readUser(userId),
-        readContests(),
-      ]);
-      
-      setUserContestId(userData?.contest || null);
-
-      const normalizedContests = (contestData || []).map((c) => ({
-        ...c,
-        problems: c.problems || [],
-        id: c.id || c._id,
-      }));
-
-      setContests(normalizedContests);
-      setCodeInitialized(false);
-      
-    } catch (error) {
-      console.error("Error fetching data", error);
-    }
-  }
-  
-  fetchAllData();
-}, [userId]);
 
   useEffect(() => {
-  if (contests.length === 0) return;
-  
-  async function fetchFilteredProblems() {
-    try {
-      const currentContest = contests.find((c) => c.id === userContestId);
-      const allContestProblemIds = new Set<string>(
-        contests.flatMap((c) => c.problems || [])
-      );
-      
-      // Determine which problem IDs to fetch based on user type and contest status
-      let problemIdsToFetch: string[] = [];
-      
-      // Check if contest is live
-      const isContestLive = currentContest && currentContest.start && currentContest.end
-        ? (() => {
-            const now = new Date();
-            const start = new Date(currentContest.start);
-            const end = new Date(currentContest.end);
-            return now >= start && now <= end;
-          })()
-        : false;
-      
-      if (!isAdmin) {
-        if (userContestId && isContestLive) {
-          // Regular user in live contest: fetch only contest problems
-          problemIdsToFetch = currentContest?.problems || [];
-        } else {
-          // Regular user practice mode: fetch all contest problems (we'll filter later)
-          problemIdsToFetch = Array.from(allContestProblemIds);
-        }
-      } else if (adminTestMode) {
-        // Admin test mode: fetch ALL problems from all contests
-        problemIdsToFetch = Array.from(allContestProblemIds);
-      } else {
-        // Admin normal mode: same as regular user
-        if (userContestId && isContestLive) {
-          problemIdsToFetch = currentContest?.problems || [];
-        } else {
-          problemIdsToFetch = Array.from(allContestProblemIds);
-        }
+    if (!userId) return;
+
+    async function fetchAllData() {
+      try {
+        const [userData, contestData] = await Promise.all([
+          readUser(userId),
+          readContests(),
+        ]);
+
+        setUserContestId(userData?.contest || null);
+
+        const normalizedContests = (contestData || []).map((c: ContestItem) => ({
+          ...c,
+          problems: c.problems || [],
+          id: c.id || c._id || "",
+        }));
+
+        setContests(normalizedContests);
+        setCodeInitialized(false);
+      } catch (error) {
+        console.error("Error fetching data", error);
       }
-      
-      // Fetch each problem individually
-      const problemPromises = problemIdsToFetch.map(async (problemId) => {
-        try {
-          const problem = await readProblem(problemId);
-          return problem;
-        } catch (error) {
-          console.error(`Failed to fetch problem ${problemId}:`, error);
-          return null;
-        }
-      });
-      
-      const fetchedProblems = await Promise.all(problemPromises);
-      const validProblems = fetchedProblems.filter(p => p != null);
-      
-      setProblems(validProblems);
-      
-    } catch (error) {
-      console.error("Error fetching filtered problems", error);
     }
-  }
-  
-  fetchFilteredProblems();
-}, [contests, userContestId, isAdmin, adminTestMode]);
+
+    fetchAllData();
+  }, [userId]);
+
+  useEffect(() => {
+    if (contests.length === 0) return;
+
+    async function fetchFilteredProblems() {
+      try {
+        const currentContest = contests.find((c) => c.id === userContestId);
+        const allContestProblemIds = new Set<string>(
+          contests.flatMap((c) => c.problems || [])
+        );
+
+        let problemIdsToFetch: string[] = [];
+
+        const isContestLive =
+          currentContest && currentContest.start && currentContest.end
+            ? (() => {
+                const now = new Date();
+                return now >= new Date(currentContest.start) && now <= new Date(currentContest.end);
+              })()
+            : false;
+
+        if (!isAdmin) {
+          problemIdsToFetch =
+            userContestId && isContestLive
+              ? currentContest?.problems || []
+              : Array.from(allContestProblemIds);
+        } else if (adminTestMode) {
+          problemIdsToFetch = Array.from(allContestProblemIds);
+        } else {
+          problemIdsToFetch =
+            userContestId && isContestLive
+              ? currentContest?.problems || []
+              : Array.from(allContestProblemIds);
+        }
+
+        const fetchedProblems = await Promise.all(
+          problemIdsToFetch.map(async (problemId) => {
+            try {
+              return await readProblem(problemId);
+            } catch (error) {
+              console.error(`Failed to fetch problem ${problemId}:`, error);
+              return null;
+            }
+          })
+        );
+
+        setProblems(fetchedProblems.filter((p) => p != null));
+      } catch (error) {
+        console.error("Error fetching filtered problems", error);
+      }
+    }
+
+    fetchFilteredProblems();
+  }, [contests, userContestId, isAdmin, adminTestMode]);
 
   const currentContest = contests.find((c) => c.id === userContestId);
-  const allContestProblemIds = new Set<string>(contests.flatMap((c) => c.problems || []));
-
-  // Is contest live
-  const isContestLive =
-    currentContest && currentContest.start && currentContest.end
-      ? (() => {
-        const now = new Date();
-        const start = new Date(currentContest.start);
-        const end = new Date(currentContest.end);
-        return now >= start && now <= end;
-      })()
-      : false;
-
-  // Filtered problems
-  // 👇 REPLACE your entire filtered problems section with this:
-  let filteredProblems = problems;
+  const filteredProblems = problems;
 
   // Code/selection init
   useEffect(() => {
+    if (codeInitialized) return;
     if (filteredProblems.length === 0) {
       setSelectedIndex(null);
       setOGCode("");
@@ -240,12 +245,11 @@ useEffect(() => {
       setIsSubmitDisabled(true);
       setInput("");
       setOutput("");
-      setCodeInitialized(true);
+      setOutputStatus("idle");
       setAiHint("");
       setFiascode(false);
       return;
-    }
-    else {
+    } else {
       const firstProblemCode = filteredProblems[0].codeBase || "";
       setSelectedIndex(0);
       setOGCode(firstProblemCode);
@@ -255,23 +259,21 @@ useEffect(() => {
       setLanguage("py");
       setInput("");
       setOutput("");
+      setOutputStatus("idle");
       setCodeInitialized(true);
       setAiHint("");
       setFiascode(firstProblemCode.trim() !== "");
-      if(isAdmin){
+      if (isAdmin) {
         setFiascode(true);
       }
     }
-  }, [filteredProblems, codeInitialized]);
- 
-
+  }, [filteredProblems, codeInitialized, isAdmin]);
 
   // Similarity / submit enabled logic
   useEffect(() => {
     if (selectedIndex === null || !filteredProblems[selectedIndex]) {
       setSimilarityScore(0);
       setIsSubmitDisabled(true);
-      setAiHint("");
       return;
     }
     const prob = filteredProblems[selectedIndex];
@@ -281,60 +283,105 @@ useEffect(() => {
     setSimilarityScore(scorePercent);
     setIsSubmitDisabled(scorePercent < (prob.constraintLimit || 0));
   }, [code, selectedIndex, filteredProblems]);
-  // 👇 REPLACE your current URL useEffect with this:
+
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const isAdminTest = urlParams.get("isAdminTest") === "true";
+    setAdminTestMode(Boolean(isAdmin && isAdminTest));
+  }, [isAdmin, problems]);
 
+  const handleSelectProblem = (index: number) => {
+    const selProb = filteredProblems[index];
+    if (!selProb) return;
+    const rawBase = selProb.codeBase && selProb.codeBase.trim() !== "" ? selProb.codeBase : "";
+    const useFiascode = isAdmin || rawBase !== "";
+    const initialCode = useFiascode ? rawBase : LANGUAGE_BOILERPLATES["py"];
 
-    if (isAdmin && isAdminTest) {
-      setAdminTestMode(true);
-    } else {
-      setAdminTestMode(false);
-      setTestProblemId(null);
-    }
-  }, [isAdmin, problems]); // 👈 Key: problems dependency
-
-
-
+    setSelectedIndex(index);
+    setOGCode(rawBase);
+    setFiascode(useFiascode);
+    setCode(initialCode);
+    setInput("");
+    setOutput("");
+    setOutputStatus("idle");
+    setAiHint("");
+    setLeftTab("problem");
+    setSimilarityScore(100);
+    setIsSubmitDisabled(false);
+    setLanguage("py");
+    setSidebarOpen(false);
+  };
 
   // Submit handler
   const handleSubmit = async () => {
-    if (selectedIndex === null) {
-      alert("Please select a problem before submitting.");
-      return;
-    }
+    if (selectedIndex === null || executionLockRef.current) return;
     if (/\braise\b/i.test(code) || /\bthrow\b/i.test(code)) {
-      alert("Submission not allowed: code must not contain 'raise' or 'throw' keywords.");
+      setOutput("Submission not allowed: code must not contain 'raise' or 'throw' keywords.");
+      setOutputStatus("error");
+      setConsoleTab("output");
+      setConsoleCollapsed(false);
       return;
     }
-    const prob = filteredProblems[selectedIndex];
-    const langMap = { py: "py", python: "py", java: "java", cpp: "cpp", "c++": "cpp" };
-    const lang = langMap[language.toLowerCase()] || "py";
 
+    const prob = filteredProblems[selectedIndex];
+    const langMap: Record<string, string> = { py: "py", python: "py", java: "java", cpp: "cpp", "c++": "cpp" };
+    const lang = langMap[language.toLowerCase()] || "py";
+    const submitKey = `${prob.id}|${userContestId || ""}|${lang}|${code}`;
+
+    if (lastSubmittedKey === submitKey) {
+      setOutput(
+        "Duplicate submission blocked.\n\nYou already submitted this exact code for this problem. Modify your code before submitting again."
+      );
+      setOutputStatus("error");
+      setConsoleTab("output");
+      setConsoleCollapsed(false);
+      return;
+    }
+
+    executionLockRef.current = true;
+    setIsSubmitting(true);
+    setConsoleTab("output");
+    setConsoleCollapsed(false);
     try {
       const response = await submitCode(lang, code, prob.id, userId, userContestId, userName, input);
-      setOutput(response.output || response.error || "Unknown error");
-    } catch (error) {
-      setOutput("Submission failed.");
-      console.error(error);
+      setLastSubmittedKey(submitKey);
+      const baseMsg = response.output || response.error || "Unknown error";
+      setOutput(response.detail ? `${baseMsg}\n\n${response.detail}` : baseMsg);
+      setOutputStatus(response.success ? "success" : "error");
+    } catch (error: unknown) {
+      const errWithMeta = error as Error & { duplicate?: boolean };
+      if (errWithMeta?.duplicate) {
+        setLastSubmittedKey(submitKey);
+      }
+      setOutput(error instanceof Error ? error.message : "Submission failed.");
+      setOutputStatus("error");
+    } finally {
+      executionLockRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
   // Run handler
   const handleRun = async () => {
-    if (selectedIndex === null) {
-      alert("Please select a problem before running.");
-      return;
-    }
-    const langMap = { py: "py", python: "py", java: "java", cpp: "cpp", "c++": "cpp" };
+    if (selectedIndex === null || executionLockRef.current) return;
+    const langMap: Record<string, string> = { py: "py", python: "py", java: "java", cpp: "cpp", "c++": "cpp" };
     const lang = langMap[language.toLowerCase()] || "py";
+
+    executionLockRef.current = true;
+    setIsRunning(true);
+    setConsoleTab("output");
+    setConsoleCollapsed(false);
     try {
       const response = await runCode(lang, code, input);
-      setOutput(response.output || response.error || "Unknown error");
-    } catch (error) {
-      setOutput("Run failed." + (error.message || error.toString()));
-      console.error(error);
+      const baseMsg = response.output ?? response.error ?? "Unknown error";
+      setOutput(response.detail ? `${baseMsg}\n\n${response.detail}` : baseMsg);
+      setOutputStatus(response.success ? "success" : "error");
+    } catch (error: unknown) {
+      setOutput(error instanceof Error ? error.message : "Run failed");
+      setOutputStatus("error");
+    } finally {
+      executionLockRef.current = false;
+      setIsRunning(false);
     }
   };
 
@@ -357,13 +404,15 @@ useEffect(() => {
 
   if (showLeaderboard) {
     return (
-      <LeaderboardPage contestId={userContestId || ""} contests={contests} />
+      <LeaderboardPage
+        contestId={userContestId || ""}
+        contests={contests}
+        onBack={() => setShowLeaderboard(false)}
+      />
     );
   }
   if (showContestRegister) {
-    return (
-      <ContestRegisterPage />
-    );
+    return <ContestRegisterPage onBack={() => setShowContestRegister(false)} />;
   }
   if (showSubmissions) {
     return (
@@ -375,157 +424,230 @@ useEffect(() => {
     );
   }
 
-  // *** NEW UI STYLING (only a layout change, feature parity remains) ***
-  return (
-    <div className="flex flex-col md:flex-row h-screen relative bg-gradient-to-br from-[#1e202f] to-[#2c2d40] text-white font-sans">
+  const activeProblem = selectedIndex !== null ? filteredProblems[selectedIndex] : null;
 
-      {/* Sidebar backdrop to close on mobile */}
+  return (
+    <div className="flex flex-col h-screen bg-zinc-950 text-zinc-100 overflow-hidden">
+      {/* Top Bar */}
+      <HeaderControls
+        problems={filteredProblems}
+        selectedIndex={selectedIndex}
+        contestName={currentContest?.name}
+        isAdmin={isAdmin}
+        adminTestMode={adminTestMode}
+        timeLeftFormatted={formatTime()}
+        setShowLeaderboard={setShowLeaderboard}
+        setShowContestRegister={setShowContestRegister}
+        setSubmissions={setSubmissions}
+        setSidebarOpen={setSidebarOpen}
+        onGoAdmin={() => navigate("/admin")}
+        onLogout={logout}
+      />
+
+      {/* Problem Drawer Backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-black bg-opacity-40 z-40"
+          className="fixed inset-0 bg-black/60 backdrop-blur-[1px] z-40"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      {/* Sidebar (overlay, responsive width) */}
+      {/* Problem Drawer */}
       <aside
-        className={`fixed top-0 left-0 z-50 h-full bg-zinc-900 shadow-2xl rounded-r-lg flex flex-col
-        transform transition-transform duration-300 
-        ${sidebarOpen ? "translate-x-0" : "-translate-x-full"} 
-        w-[70%] sm:w-[50%] md:w-[30%] lg:w-[22%]`}
+        className={`fixed top-0 left-0 z-50 h-full bg-zinc-900 border-r border-zinc-800 shadow-2xl flex flex-col transform transition-transform duration-200 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        } w-[82%] sm:w-[340px]`}
       >
-        {/* Close button only on mobile */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-700 bg-zinc-800 md:hidden">
-          <h2 className="text-lg font-bold text-white">Problems</h2>
+        <div className="flex items-center justify-between px-4 h-13 border-b border-zinc-800">
+          <h2 className="text-sm font-semibold text-white">
+            Problems ({filteredProblems.length})
+          </h2>
           <button
+            type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close Problem List"
-            className="text-white hover:text-red-400 text-2xl"
+            className="h-7 w-7 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 flex items-center justify-center transition cursor-pointer"
           >
-            ✖
+            ✕
           </button>
         </div>
 
         <ProblemSelector
           problems={filteredProblems}
           selectedIndex={selectedIndex}
-          setSelectedIndex={(idx) => {
-            setSelectedIndex(idx);
-            setSidebarOpen(false);
-            if (window.innerWidth < 768) {
-              setSidebarOpen(false);
-            }
-          }}
-          setCode={setCode}
-          setInput={setInput}
-          setOutput={setOutput}
-          setSimilarityScore={setSimilarityScore}
-          setIsSubmitDisabled={setIsSubmitDisabled}
-          setLanguage={setLanguage}
-          fiascode={fiascode}
+          onSelectProblem={handleSelectProblem}
         />
       </aside>
 
-      {/* Left Pane */}
-      <div className="flex-[0.50] flex flex-col p-4 md:p-6 overflow-y-auto space-y-6">
-        <HeaderControls
-          language={language}
-          setLanguage={setLanguage}
-          code={code}
-          OGcode={OGcode}
-          setCode={setCode}
-          fiascode={fiascode}
-          problems={filteredProblems}
-          selectedIndex={selectedIndex}
-          setShowLeaderboard={setShowLeaderboard}
-          setShowContestRegister={setShowContestRegister}
-          sidebarOpen={sidebarOpen}
-          setSidebarOpen={setSidebarOpen}
-        />
-        {/* 👇 ADD THIS INDICATOR */}
-        {isAdmin && adminTestMode && (
-          <div className="mx-4 p-4 bg-gradient-to-r from-green-500/20 to-emerald-500/20 border-2 border-green-400/50 rounded-2xl backdrop-blur-sm shadow-xl">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-green-500 rounded-xl flex items-center justify-center flex-shrink-0">
-                <span className="text-white font-bold text-xl">👑</span>
+      {/* Main Split Workspace */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Pane: Problem & AI Hint */}
+        <section className="lg:col-span-5 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-zinc-800 bg-zinc-950">
+          {/* Left Pane Tabs */}
+          <div className="h-11 shrink-0 px-3 border-b border-zinc-800 bg-zinc-900/50 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setLeftTab("problem")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                leftTab === "problem"
+                  ? "bg-zinc-800 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Description
+            </button>
+
+            {aiEnabled && (
+              <button
+                type="button"
+                onClick={() => setLeftTab("hint")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                  leftTab === "hint"
+                    ? "bg-zinc-800 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <span>AI Hint</span>
+                {aiHint && <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />}
+              </button>
+            )}
+          </div>
+
+          {/* Left Pane Content */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-5">
+            {leftTab === "problem" ? (
+              <ProblemDetails
+                problem={activeProblem}
+                onUseSampleInput={(sampleIn) => {
+                  setInput(sampleIn);
+                  setConsoleTab("input");
+                  setConsoleCollapsed(false);
+                }}
+              />
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Standardized AI Hint</h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Same canonical hint for all participants on this problem.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGenerateAIHint}
+                    disabled={aiLoading || !activeProblem}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {aiLoading && (
+                      <span className="h-3 w-3 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                    )}
+                    <span>{aiLoading ? "Generating..." : aiHint ? "Refresh Hint" : "Get Hint"}</span>
+                  </button>
+                </div>
+
+                {aiHint ? (
+                  <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-4 text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap">
+                    {aiHint}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-8 text-center text-xs text-zinc-500">
+                    Click <span className="text-zinc-300 font-medium">Get Hint</span> for a concise nudge without spoiling the full solution.
+                  </div>
+                )}
               </div>
-              <div>
-                <h3 className="font-bold text-lg text-green-300">ADMIN TEST MODE ACTIVE</h3>
-                <p className="text-green-200 text-sm">{filteredProblems.length} problems visible (All Access)</p>
+            )}
+          </div>
+        </section>
+
+        {/* Right Pane: Code Editor + Bottom Console */}
+        <section className="lg:col-span-7 flex flex-col min-h-0 bg-zinc-950">
+          {/* Code Editor */}
+          <div className="flex-1 min-h-0 flex flex-col">
+            <EditorPanel
+              code={code}
+              setCode={setCode}
+              OGcode={OGcode}
+              fiascode={fiascode}
+              language={language}
+              setLanguage={setLanguage}
+              similarityScore={similarityScore}
+              constraintLimit={activeProblem?.constraintLimit || 0}
+              isSubmitDisabled={isSubmitDisabled}
+              isRunning={isRunning}
+              isSubmitting={isSubmitting}
+              runHandler={handleRun}
+              submitHandler={handleSubmit}
+            />
+          </div>
+
+          {/* Bottom Console (Input / Output Tabs) */}
+          <div
+            className={`shrink-0 border-t border-zinc-800 bg-zinc-900/60 flex flex-col ${
+              consoleCollapsed ? "h-10" : "h-48 sm:h-56"
+            }`}
+          >
+            <div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-zinc-800/80">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConsoleTab("output");
+                    setConsoleCollapsed(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
+                    consoleTab === "output" && !consoleCollapsed
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <span>Output</span>
+                  {outputStatus !== "idle" && (
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        outputStatus === "success" ? "bg-emerald-400" : "bg-rose-400"
+                      }`}
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConsoleTab("input");
+                    setConsoleCollapsed(false);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
+                    consoleTab === "input" && !consoleCollapsed
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  Custom Input
+                </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setConsoleCollapsed((prev) => !prev)}
+                className="text-xs text-zinc-400 hover:text-zinc-200 px-2 py-1 rounded cursor-pointer"
+              >
+                {consoleCollapsed ? "Expand ▲" : "Minimize ▼"}
+              </button>
             </div>
+
+            {!consoleCollapsed && (
+              <div className="flex-1 min-h-0 p-2.5">
+                {consoleTab === "input" ? (
+                  <InputBox input={input} setInput={setInput} />
+                ) : (
+                  <OutputConsole output={output} status={outputStatus} />
+                )}
+              </div>
+            )}
           </div>
-        )}
-
-        {selectedIndex !== null && filteredProblems[selectedIndex] ? (
-          <div className="mt-6 flex-1 min-h-[30%]">
-            <ProblemDetails problem={filteredProblems[selectedIndex]} />
-          </div>
-        ) : (
-          <p className="text-center text-gray-400 mt-10 select-none">
-            Please select a problem to see details
-          </p>
-        )}
-
-        {/* Controls and Submissions button container */}
-        <div className="flex items-center justify-between mb-2 w-full">
-          <button
-            onClick={handleGenerateAIHint}
-            disabled={aiLoading}
-            className="cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white rounded px-3 py-1.5 text-sm inline-flex items-center transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Get minimal AI hint"
-          >
-            {aiLoading ? "Generating hint..." : "💡 Get hint"}
-          </button>
-
-          <button
-            onClick={() => setSubmissions(true)}
-            className="cursor-pointer px-3 py-2 bg-green-600 rounded text-white hover:bg-green-700 text-sm"
-          >
-            Submissions
-          </button>
-        </div>
-
-        {/* AI hint text preview */}
-        {aiEnabled && selectedIndex !== null && aiHint && (
-          <pre className="bg-zinc-800 rounded p-3 max-h-48 overflow-auto whitespace-pre-wrap text-sm w-full">
-            {aiHint}
-          </pre>
-        )}
-
-        {/* InputBox */}
-        <div className="flex items-center space-x-4 relative w-full">
-          <InputBox input={input} setInput={setInput} className="flex-1 w-full" />
-        </div>
-
-        {/* Output Console */}
-        <div className="mb-6 w-full max-h-64 overflow-auto rounded bg-zinc-900 text-sm font-mono text-white">
-          <OutputConsole output={output} />
-        </div>
-      </div>
-
-      {/* Right Panel */}
-      <div className="flex-[0.5] flex flex-col p-4 md:p-6 h-full">
-
-        <EditorPanel
-          code={code}
-          setCode={setCode}
-          language={language}
-          similarityScore={similarityScore}
-          isSubmitDisabled={isSubmitDisabled}
-          runHandler={handleRun}
-          submitHandler={handleSubmit}
-          fiascode={fiascode}
-        />
-        {timeLeft !== null && (
-          <div className="fixed bottom-7 right-7 bg-gray-700 rounded px-4 py-2 text-white font-mono text-lg z-50">
-            Time left: {formatTime()}
-          </div>
-        )}
-
+        </section>
       </div>
     </div>
   );
-
-
 }

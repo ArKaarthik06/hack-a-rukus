@@ -11,16 +11,18 @@ export const createSubmission = async (req, res) => {
   }
 };
 
-// READ ALL submissions, with optional filtering by user or problem
+// READ ALL submissions, with optional filtering by user, problem, or contestId
 export const getSubmissions = async (req, res) => {
   try {
     const filter = {};
     if (req.query.user) filter.user = req.query.user;
     if (req.query.problem) filter.problem = req.query.problem;
+    if (req.query.contestId) filter.contestId = req.query.contestId;
 
     const submissions = await Submission.find(filter)
-      .populate(['user', 'problem']);
-      
+      .sort({ submittedAt: -1 })
+      .lean();
+
     res.json(submissions);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -30,8 +32,7 @@ export const getSubmissions = async (req, res) => {
 // READ ONE submission by ID
 export const getSubmissionById = async (req, res) => {
   try {
-    const submission = await Submission.findById(req.params.id)
-      .populate(['user', 'problem']);
+    const submission = await Submission.findById(req.params.id).lean();
     if (!submission) return res.status(404).json({ error: "Submission not found" });
     res.json(submission);
   } catch (error) {
@@ -42,8 +43,7 @@ export const getSubmissionById = async (req, res) => {
 // UPDATE submission by ID (usually for status updates)
 export const updateSubmission = async (req, res) => {
   try {
-    const updated = await Submission.findByIdAndUpdate(req.params.id, req.body, { new: true })
-      .populate(['user', 'problem']);
+    const updated = await Submission.findByIdAndUpdate(req.params.id, req.body, { new: true }).lean();
     if (!updated) return res.status(404).json({ error: "Submission not found" });
     res.json(updated);
   } catch (error) {

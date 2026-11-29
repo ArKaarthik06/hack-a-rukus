@@ -1,80 +1,74 @@
-import React from "react";
+import React, { useState } from "react";
 
 export default function ProblemSelector({
   problems,
   selectedIndex,
-  setSelectedIndex,
-  setCode,
-  setInput,
-  setOutput,
-  setSimilarityScore,
-  setIsSubmitDisabled,
-  setLanguage,
-  fiascode, // receive fiascode as a prop
+  onSelectProblem,
 }) {
-  const languageBoilerplates = {
-    py: "# Write your Python code here\n",
-    java: `public class Main {\n  public static void main(String[] args) {\n    // Write your Java code here\n  }\n}\n`,
-    cpp: `#include <iostream>\nusing namespace std;\n\nint main() {\n  // Write your C++ code here\n  return 0;\n}\n`,
-  };
+  const [search, setSearch] = useState("");
 
-  const handleSelect = (index) => {
-    const selProb = problems[index];
-    let baseCode = selProb.codeBase && selProb.codeBase.trim() !== ""
-      ? selProb.codeBase
-      : ""; // empty if no codeBase
-
-    // Override with boilerplate if fiascode is false (means no original codeBase)
-    if (fiascode === false) {
-      // Here, default to Python boilerplate, extend as needed per problem language if available
-      baseCode = languageBoilerplates["py"];
-    }
-
-    setSelectedIndex(index);
-    setCode(baseCode);
-    setInput("");
-    setOutput("");
-    setSimilarityScore(100);
-    setIsSubmitDisabled(false);
-    setLanguage("py");
-  };
+  const filtered = problems
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) =>
+      p.title?.toLowerCase().includes(search.trim().toLowerCase())
+    );
 
   return (
-    <ul className="overflow-y-auto flex-1">
-      {problems.map((p, idx) => {
-        const isSelected = idx === selectedIndex;
-        return (
-          <li
-            key={p.id}
-            onClick={() => handleSelect(idx)}
-            className={`cursor-pointer px-5 py-4 border-b border-zinc-800 select-none transition-colors
-              ${
-                isSelected
-                  ? "bg-indigo-600/20 border-r-4 border-indigo-500 text-white font-semibold"
-                  : "text-gray-300 hover:bg-indigo-700/10 hover:text-white"
-              }
-            `}
-            title={p.description || ""}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                handleSelect(idx);
-              }
-            }}
-          >
-            <div className="flex justify-between items-center space-x-2">
-              <span className="whitespace-normal break-words">
-                {p.title}
-              </span>
-              <span className="ml-2 bg-indigo-800 px-2 py-0.5 rounded text-xs font-semibold">
-                {p.score} pts
-              </span>
-            </div>
+    <div className="flex flex-col flex-1 min-h-0">
+      {problems.length > 3 && (
+        <div className="p-3 border-b border-zinc-800">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter problems..."
+            className="w-full px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+      )}
+
+      <ul className="overflow-y-auto flex-1 divide-y divide-zinc-800/60">
+        {filtered.length === 0 ? (
+          <li className="px-4 py-8 text-center text-xs text-zinc-500">
+            No matching problems
           </li>
-        );
-      })}
-    </ul>
+        ) : (
+          filtered.map(({ p, idx }) => {
+            const isSelected = idx === selectedIndex;
+            return (
+              <li
+                key={p.id}
+                onClick={() => onSelectProblem(idx)}
+                className={`cursor-pointer px-4 py-3.5 select-none transition-colors border-l-2 ${
+                  isSelected
+                    ? "bg-indigo-500/10 border-indigo-500 text-white"
+                    : "border-transparent text-zinc-300 hover:bg-zinc-800/50 hover:text-white"
+                }`}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectProblem(idx);
+                  }
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium truncate">
+                    <span className="text-zinc-500 font-mono mr-2 text-xs">
+                      {String(idx + 1).padStart(2, "0")}
+                    </span>
+                    {p.title}
+                  </span>
+                  <span className="shrink-0 px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-[11px] font-mono text-indigo-300">
+                    {p.score} pts
+                  </span>
+                </div>
+              </li>
+            );
+          })
+        )}
+      </ul>
+    </div>
   );
 }

@@ -1,10 +1,11 @@
+import { authFetch } from "./apiClient";
+
 const CONTEST_API_BASE = `${import.meta.env.VITE_BACKEND_IP}/api/contests`;
 
 export function addContest(contestData) {
-  return fetch(CONTEST_API_BASE, {
+  return authFetch(CONTEST_API_BASE, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify(contestData),
   })
     .then((res) => {
@@ -18,7 +19,7 @@ export function addContest(contestData) {
 }
 
 export function readContests() {
-  return fetch(CONTEST_API_BASE, { credentials: "include" })
+  return authFetch(CONTEST_API_BASE)
     .then((res) => {
       if (!res.ok) throw new Error("Failed to fetch contests");
       return res.json();
@@ -30,7 +31,7 @@ export function readContests() {
 }
 
 export function readContest(contestId) {
-  return fetch(`${CONTEST_API_BASE}/${contestId}`, { credentials: "include" })
+  return authFetch(`${CONTEST_API_BASE}/${contestId}`)
     .then((res) => {
       if (!res.ok) throw new Error("Contest not found");
       return res.json();
@@ -42,10 +43,9 @@ export function readContest(contestId) {
 }
 
 export function updateContest(contestId, updatedData) {
-  return fetch(`${CONTEST_API_BASE}/${contestId}`, {
+  return authFetch(`${CONTEST_API_BASE}/${contestId}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify(updatedData),
   })
     .then((res) => {
@@ -59,9 +59,8 @@ export function updateContest(contestId, updatedData) {
 }
 
 export function deleteContest(contestId) {
-  return fetch(`${CONTEST_API_BASE}/${contestId}`, {
+  return authFetch(`${CONTEST_API_BASE}/${contestId}`, {
     method: "DELETE",
-    credentials: "include",
   })
     .then((res) => {
       if (!res.ok) throw new Error("Failed to delete contest");
@@ -74,10 +73,9 @@ export function deleteContest(contestId) {
 }
 
 export function registerUser(contestId, userId) {
-  return fetch(`${CONTEST_API_BASE}/register`, {
+  return authFetch(`${CONTEST_API_BASE}/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify({ contestId, userId }),
   })
     .then((res) => {
@@ -91,10 +89,9 @@ export function registerUser(contestId, userId) {
 }
 
 export function unregisterUserFromContest(contestId, userId) {
-  return fetch(`${CONTEST_API_BASE}/unregister`, {
+  return authFetch(`${CONTEST_API_BASE}/unregister`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify({ contestId, userId }),
   })
     .then((res) => {
@@ -109,28 +106,13 @@ export function unregisterUserFromContest(contestId, userId) {
 
 export async function addProblemToContest(contestId, problemId) {
   try {
-    const contestRes = await fetch(`${CONTEST_API_BASE}/${contestId}`, { credentials: "include" });
-    if (!contestRes.ok) throw new Error("Contest not found");
-
-    const contest = await contestRes.json();
-    const problems = contest.problems || [];
-
-    if (!problems.includes(problemId)) {
-      problems.push(problemId);
-    }
-
-    const updatedContest = { ...contest, problems };
-
-    const updateRes = await fetch(`${CONTEST_API_BASE}/${contestId}`, {
-      method: "PUT",
+    const res = await authFetch(`${CONTEST_API_BASE}/addProblem`, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(updatedContest),
+      body: JSON.stringify({ contestId, problemId }),
     });
-
-    if (!updateRes.ok) throw new Error("Failed to update contest with new problem");
-
-    return await updateRes.json();
+    if (!res.ok) throw new Error("Failed to add problem to contest");
+    return await res.json();
   } catch (err) {
     console.error("Error adding problem to contest:", err);
     throw err;
@@ -138,10 +120,9 @@ export async function addProblemToContest(contestId, problemId) {
 }
 
 export function validateContestPassword(contestId, password) {
-  return fetch(`${CONTEST_API_BASE}/validate-password`, {
+  return authFetch(`${CONTEST_API_BASE}/validate-password`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify({ contestId, password }),
   })
     .then((res) => {

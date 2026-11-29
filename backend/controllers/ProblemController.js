@@ -11,11 +11,20 @@ export const createProblem = async (req, res) => {
   }
 };
 
+function sanitizeProblemForRole(problemDoc, isAdmin) {
+  const obj = problemDoc.toObject ? problemDoc.toObject() : { ...problemDoc };
+  if (!isAdmin && Array.isArray(obj.testcases)) {
+    obj.testcases = obj.testcases.slice(0, 2);
+  }
+  return obj;
+}
+
 // READ ALL Problems
 export const getProblems = async (req, res) => {
   try {
-    const problems = await Problem.find();
-    res.json(problems);
+    const isAdmin = req.user?.type === 'admin';
+    const problems = await Problem.find().lean();
+    res.json(problems.map((p) => sanitizeProblemForRole(p, isAdmin)));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -24,9 +33,10 @@ export const getProblems = async (req, res) => {
 // READ ONE by Custom `id` Field
 export const getProblemById = async (req, res) => {
   try {
-    const problem = await Problem.findOne({ id: req.params.id });
+    const isAdmin = req.user?.type === 'admin';
+    const problem = await Problem.findOne({ id: req.params.id }).lean();
     if (!problem) return res.status(404).json({ error: "Problem not found" });
-    res.json(problem);
+    res.json(sanitizeProblemForRole(problem, isAdmin));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

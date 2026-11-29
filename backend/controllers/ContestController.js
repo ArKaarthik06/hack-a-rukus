@@ -1,12 +1,18 @@
 import Contest from '../models/contest.js';
 
+function sanitizeContest(contestDoc) {
+  const obj = contestDoc.toObject ? contestDoc.toObject() : { ...contestDoc };
+  const hasPassword = Boolean(obj.password);
+  delete obj.password;
+  return { ...obj, hasPassword };
+}
+
 // CREATE Contest
 export const createContest = async (req, res) => {
   try {
     const contest = new Contest(req.body);
-    console.log(contest);
     await contest.save();
-    res.status(201).json(contest);
+    res.status(201).json(sanitizeContest(contest));
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
@@ -15,10 +21,8 @@ export const createContest = async (req, res) => {
 // READ ALL Contests
 export const getContests = async (req, res) => {
   try {
-    const contests = await Contest.find()
-      .populate('problems')      
-      .populate('participants');  
-    res.json(contests);
+    const contests = await Contest.find().lean();
+    res.json(contests.map(sanitizeContest));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -27,11 +31,9 @@ export const getContests = async (req, res) => {
 // READ ONE Contest by ID
 export const getContestById = async (req, res) => {
   try {
-    const contest = await Contest.findById(req.params.id)
-      .populate('problems')
-      .populate('participants');
+    const contest = await Contest.findById(req.params.id).lean();
     if (!contest) return res.status(404).json({ error: "Contest not found" });
-    res.json(contest);
+    res.json(sanitizeContest(contest));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -40,13 +42,17 @@ export const getContestById = async (req, res) => {
 // UPDATE Contest by ID
 export const updateContest = async (req, res) => {
   try {
-    const updated = await Contest.findByIdAndUpdate(
-      req.params.id,
-      req.body,
-      { new: true }
-    );
-    if (!updated) return res.status(404).json({ error: "Contest not found" });
-    res.json(updated);
+    const contest = await Contest.findById(req.params.id);
+    if (!contest) return res.status(404).json({ error: "Contest not found" });
+
+    const { password, ...rest } = req.body;
+    Object.assign(contest, rest);
+    if (typeof password === 'string' && password.trim() !== '') {
+      contest.password = password;
+    }
+
+    await contest.save();
+    res.json(sanitizeContest(contest));
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
@@ -63,25 +69,25 @@ export const deleteContest = async (req, res) => {
   }
 };
 
-// REGISTER User for Contest
+// REGISTER User for Contest (atomic)
 export const registerUserForContest = async (req, res) => {
-  const { contestId, userId } = req.body; 
+  const contestId = req.body.contestId;
+  const userId = req.user?.type === 'admin' && req.body.userId ? req.body.userId : req.user?.id;
   if (!contestId || !userId) {
     return res.status(400).json({ error: "contestId and userId are required" });
   }
 
   try {
-    const contest = await Contest.findById(contestId);
-    if (!contest) return res.status(404).json({ error: "Contest not found" });
-
-    if (!contest.participants) contest.participants = [];
-    if (contest.participants.includes(userId)) {
+    const existing = await Contest.findById(contestId).select('participants').lean();
+    if (!existing) return res.status(404).json({ error: "Contest not found" });
+    if ((existing.participants || []).includes(userId)) {
       return res.status(400).json({ error: "User already registered" });
     }
 
-    contest.participants.push(userId);
-    await contest.save();
-
+    await Contest.updateOne(
+      { _id: contestId },
+      { $addToSet: { participants: userId } }
+    );
 
     res.json({ message: "User registered to contest successfully" });
   } catch (error) {
@@ -89,22 +95,22 @@ export const registerUserForContest = async (req, res) => {
   }
 };
 
-// UNREGISTER User from Contest (optional)
+// UNREGISTER User from Contest (atomic)
 export const unregisterUserFromContest = async (req, res) => {
-  const { contestId, userId } = req.body;
+  const contestId = req.body.contestId;
+  const userId = req.user?.type === 'admin' && req.body.userId ? req.body.userId : req.user?.id;
 
   if (!contestId || !userId) {
     return res.status(400).json({ error: "contestId and userId are required" });
   }
 
   try {
-    const contest = await Contest.findById(contestId);
-    if (!contest) return res.status(404).json({ error: "Contest not found" });
-
-    contest.participants = contest.participants.filter(
-      participantId => participantId.toString() !== userId
+    const updated = await Contest.findByIdAndUpdate(
+      contestId,
+      { $pull: { participants: userId } },
+      { new: true }
     );
-    await contest.save();
+    if (!updated) return res.status(404).json({ error: "Contest not found" });
 
     res.json({ message: "User unregistered from contest successfully" });
   } catch (error) {
@@ -115,7 +121,6 @@ export const unregisterUserFromContest = async (req, res) => {
 // Add a problem to a contest's problems array
 export const addProblemToContest = async (req, res) => {
   const { contestId, problemId } = req.body;
-  console.log(contestId, problemId);
   if (!contestId || !problemId) {
     return res.status(400).json({ message: "contestId and problemId are required" });
   }
@@ -124,18 +129,17 @@ export const addProblemToContest = async (req, res) => {
     const contest = await Contest.findById(contestId);
     if (!contest) return res.status(404).json({ message: 'Contest not found' });
 
-    if (!contest.problems) {
-      contest.problems = [];
-    }
-    
-    if (contest.problems.includes(problemId)) {
+    if ((contest.problems || []).includes(problemId)) {
       return res.status(400).json({ message: 'Problem already added to contest' });
     }
 
-    contest.problems.push(problemId);
-    await contest.save();
+    const updated = await Contest.findByIdAndUpdate(
+      contestId,
+      { $addToSet: { problems: problemId } },
+      { new: true }
+    );
 
-    res.status(200).json({ message: 'Problem added to contest', contest });
+    res.status(200).json({ message: 'Problem added to contest', contest: sanitizeContest(updated) });
   } catch (error) {
     console.error('Error adding problem to contest:', error);
     res.status(500).json({ message: 'Server error' });
@@ -158,16 +162,17 @@ export const removeProblemFromContest = async (req, res) => {
       return res.status(400).json({ message: 'No problems associated with this contest' });
     }
 
-    const originalCount = contest.problems.length;
-    contest.problems = contest.problems.filter(pid => pid.toString() !== problemId);
-
-    if (contest.problems.length === originalCount) {
+    if (!contest.problems.includes(problemId)) {
       return res.status(400).json({ message: 'Problem not found in contest' });
     }
 
-    await contest.save();
+    const updated = await Contest.findByIdAndUpdate(
+      contestId,
+      { $pull: { problems: problemId } },
+      { new: true }
+    );
 
-    res.status(200).json({ message: 'Problem removed from contest', contest });
+    res.status(200).json({ message: 'Problem removed from contest', contest: sanitizeContest(updated) });
   } catch (error) {
     console.error('Error removing problem from contest:', error);
     res.status(500).json({ message: 'Server error' });
