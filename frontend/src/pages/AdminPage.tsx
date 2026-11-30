@@ -43,12 +43,20 @@ interface AdminTestcase {
   output: string;
 }
 
+interface LangCodeMap {
+  py: string;
+  cpp: string;
+  java: string;
+}
+
 interface AdminProblem {
   id: string;
   title: string;
   description: string;
   score: number;
   codeBase: string;
+  boilerplates?: LangCodeMap;
+  drivers?: LangCodeMap;
   testcases: AdminTestcase[];
   constraintLimit: number;
   contestId?: string;
@@ -89,12 +97,16 @@ export default function AdminPage() {
   const [editUserId, setEditUserId] = useState<string | null>(null);
 
   // Problems state
+  const emptyLangMap = (): LangCodeMap => ({ py: "", cpp: "", java: "" });
+  const [problemLangTab, setProblemLangTab] = useState<"py" | "cpp" | "java">("py");
   const [newProblem, setNewProblem] = useState<AdminProblem>({
     id: "",
     title: "",
     description: "",
     score: 0,
     codeBase: "",
+    boilerplates: emptyLangMap(),
+    drivers: emptyLangMap(),
     testcases: [{ input: "", output: "" }],
     constraintLimit: 0,
   });
@@ -230,6 +242,8 @@ export default function AdminPage() {
         description: "",
         score: 0,
         codeBase: "",
+        boilerplates: emptyLangMap(),
+        drivers: emptyLangMap(),
         testcases: [{ input: "", output: "" }],
         constraintLimit: 0,
       });
@@ -243,7 +257,11 @@ export default function AdminPage() {
   };
 
   const handleEditProblem = (problem: AdminProblem) => {
-    const rest = { ...problem };
+    const rest = {
+      ...problem,
+      boilerplates: { ...emptyLangMap(), ...(problem.boilerplates || {}) },
+      drivers: { ...emptyLangMap(), ...(problem.drivers || {}) },
+    };
     delete rest.contestId;
     setNewProblem(rest);
     setEditProblemId(problem.id);
@@ -536,6 +554,8 @@ export default function AdminPage() {
                   description: "",
                   score: 0,
                   codeBase: "",
+                  boilerplates: emptyLangMap(),
+                  drivers: emptyLangMap(),
                   testcases: [{ input: "", output: "" }],
                   constraintLimit: 0,
                 });
@@ -630,6 +650,82 @@ export default function AdminPage() {
                 Loaded ({newProblem.codeBase.length} chars)
               </span>
             )}
+          </div>
+        </div>
+
+        {/* LeetCode-style Boilerplates & Hidden Drivers */}
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-semibold text-zinc-200">
+                LeetCode-Style Starter Boilerplates & Hidden Drivers (optional)
+              </h4>
+              <p className="text-[11px] text-zinc-500">
+                Participants only see the starter function. Use <code className="text-indigo-300">{"{{USER_CODE}}"}</code> in the hidden driver to read testcase input, call their function, and print output.
+              </p>
+            </div>
+            <div className="flex items-center gap-1 rounded-lg bg-zinc-900 p-1 border border-zinc-800">
+              {(["py", "cpp", "java"] as const).map((langKey) => (
+                <button
+                  key={langKey}
+                  type="button"
+                  onClick={() => setProblemLangTab(langKey)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition ${
+                    problemLangTab === langKey
+                      ? "bg-indigo-600 text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {langKey === "py" ? "Python" : langKey === "cpp" ? "C++" : "Java"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className={labelClass}>
+                Starter Boilerplate ({problemLangTab.toUpperCase()}) — shown to user
+              </label>
+              <textarea
+                rows={5}
+                className={`${inputClass} font-mono text-xs resize-y`}
+                placeholder="class Solution:\n    def solve(self, ...):"
+                value={newProblem.boilerplates?.[problemLangTab] || ""}
+                onChange={(e) =>
+                  setNewProblem((prev) => ({
+                    ...prev,
+                    boilerplates: {
+                      ...emptyLangMap(),
+                      ...(prev.boilerplates || {}),
+                      [problemLangTab]: e.target.value,
+                    },
+                  }))
+                }
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>
+                Hidden Driver ({problemLangTab.toUpperCase()}) — wraps {"{{USER_CODE}}"}
+              </label>
+              <textarea
+                rows={5}
+                className={`${inputClass} font-mono text-xs resize-y`}
+                placeholder="import sys\n{{USER_CODE}}\n# read stdin, call Solution(), print result"
+                value={newProblem.drivers?.[problemLangTab] || ""}
+                onChange={(e) =>
+                  setNewProblem((prev) => ({
+                    ...prev,
+                    drivers: {
+                      ...emptyLangMap(),
+                      ...(prev.drivers || {}),
+                      [problemLangTab]: e.target.value,
+                    },
+                  }))
+                }
+              />
+            </div>
           </div>
         </div>
 

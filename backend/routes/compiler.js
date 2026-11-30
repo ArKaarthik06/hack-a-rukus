@@ -43,6 +43,30 @@ function normalizeCode(code = '') {
     .join('\n');
 }
 
+function normalizeLangKey(lang = '') {
+  const clean = String(lang).trim().toLowerCase();
+  if (clean === 'py' || clean === 'python') return 'py';
+  if (clean === 'cpp' || clean === 'c++') return 'cpp';
+  if (clean === 'java') return 'java';
+  return clean;
+}
+
+function wrapWithDriver(userCode, lang, problemData) {
+  const langKey = normalizeLangKey(lang);
+  const driverTemplate = problemData?.drivers?.[langKey]?.trim();
+  if (!driverTemplate) return userCode;
+
+  let sanitizedCode = String(userCode);
+  if (langKey === 'java') {
+    sanitizedCode = sanitizedCode.replace(/\bpublic\s+class\s+Solution\b/g, 'class Solution');
+  }
+
+  if (driverTemplate.includes('{{USER_CODE}}')) {
+    return driverTemplate.replace('{{USER_CODE}}', () => sanitizedCode);
+  }
+  return `${sanitizedCode}\n\n${driverTemplate}`;
+}
+
 function checkAndTrackRateLimit(userId) {
   const now = Date.now();
 
@@ -148,12 +172,15 @@ router.post('/submit', requireAuth, async (req, res) => {
     const testcases = problemData.testcases || [];
     const normalizedContestId = contestId || null;
     const normalizedCode = normalizeCode(code);
+    const executableCode = wrapWithDriver(code, lang, problemData);
+    const langKey = normalizeLangKey(lang);
     const codeHash = sha256(
       JSON.stringify({
         problemId,
         contestId: normalizedContestId,
-        lang: String(lang).toLowerCase(),
+        lang: langKey,
         code: normalizedCode,
+        driver: problemData.drivers?.[langKey] || '',
         testcases,
       })
     );
@@ -193,7 +220,7 @@ router.post('/submit', requireAuth, async (req, res) => {
     const score = problemData.score;
     const submitPayload = {
       format: lang,
-      code,
+      code: executableCode,
       problemId,
       userId,
       contestId: normalizedContestId,
@@ -270,7 +297,7 @@ router.post('/submit', requireAuth, async (req, res) => {
 
 // POST /run — rate-limited & cached identical runs per user
 router.post('/run', requireAuth, async (req, res) => {
-  const { lang, code, input = '' } = req.body;
+  const { lang, code, input = '', problemId = null } = req.body;
   const userId = req.user.id;
 
   if (!lang || !code) {
@@ -280,7 +307,8 @@ router.post('/run', requireAuth, async (req, res) => {
   const runKey = sha256(
     JSON.stringify({
       userId,
-      lang: String(lang).toLowerCase(),
+      problemId: problemId || null,
+      lang: normalizeLangKey(lang),
       code: normalizeCode(code),
       input,
     })
@@ -302,10 +330,18 @@ router.post('/run', requireAuth, async (req, res) => {
 
   activeUserExecutions.add(userId);
   try {
+    let executableCode = code;
+    if (problemId) {
+      const problemData = await Problem.findOne({ id: problemId }).select('drivers').lean();
+      if (problemData) {
+        executableCode = wrapWithDriver(code, lang, problemData);
+      }
+    }
+
     const response = await fetch(`${COMPILER_URL}/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: lang, code, input }),
+      body: JSON.stringify({ format: lang, code: executableCode, input }),
     });
     if (response.status === 503) {
       res.set('Retry-After', response.headers.get('retry-after') || '5');

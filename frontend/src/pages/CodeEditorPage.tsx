@@ -64,8 +64,25 @@ interface ProblemItem {
   description: string;
   score: number;
   codeBase?: string;
+  boilerplates?: {
+    py?: string;
+    cpp?: string;
+    java?: string;
+  };
   constraintLimit?: number;
   testcases?: TestcaseItem[];
+}
+
+function getStarterCode(prob: ProblemItem | null | undefined, lang: string): string {
+  const normalized = lang.toLowerCase();
+  const key = (normalized === "python" ? "py" : normalized === "c++" ? "cpp" : normalized) as
+    | "py"
+    | "cpp"
+    | "java";
+  const bp = prob?.boilerplates?.[key];
+  if (bp && bp.trim() !== "") return bp;
+  if (key === "py" && prob?.codeBase && prob.codeBase.trim() !== "") return prob.codeBase;
+  return LANGUAGE_BOILERPLATES[key] || "";
 }
 
 interface ContestItem {
@@ -116,6 +133,7 @@ export default function CodeEditorPage() {
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const executionLockRef = useRef<boolean>(false);
+  const draftsRef = useRef<Record<string, string>>({});
   const lastSubmittedRef = useRef<{
     key: string;
     output: string;
@@ -255,7 +273,8 @@ export default function CodeEditorPage() {
       setFiascode(false);
       return;
     } else {
-      const firstProblemCode = filteredProblems[0].codeBase || "";
+      const firstProb = filteredProblems[0];
+      const firstProblemCode = getStarterCode(firstProb, "py");
       setSelectedIndex(0);
       setOGCode(firstProblemCode);
       setCode(firstProblemCode);
@@ -282,12 +301,13 @@ export default function CodeEditorPage() {
       return;
     }
     const prob = filteredProblems[selectedIndex];
-    const similarity = diceCoefficient(prob.codeBase || "", code);
+    const baseForLang = getStarterCode(prob, language);
+    const similarity = diceCoefficient(baseForLang, code);
     const scorePercent = similarity * 100;
 
     setSimilarityScore(scorePercent);
     setIsSubmitDisabled(scorePercent < (prob.constraintLimit || 0));
-  }, [code, selectedIndex, filteredProblems]);
+  }, [code, language, selectedIndex, filteredProblems]);
 
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -298,12 +318,16 @@ export default function CodeEditorPage() {
   const handleSelectProblem = (index: number) => {
     const selProb = filteredProblems[index];
     if (!selProb) return;
-    const rawBase = selProb.codeBase && selProb.codeBase.trim() !== "" ? selProb.codeBase : "";
-    const useFiascode = isAdmin || rawBase !== "";
-    const initialCode = useFiascode ? rawBase : LANGUAGE_BOILERPLATES["py"];
+    if (selectedIndex !== null && filteredProblems[selectedIndex]) {
+      draftsRef.current[`${filteredProblems[selectedIndex].id}:${language}`] = code;
+    }
+    const starter = getStarterCode(selProb, language);
+    const savedDraft = draftsRef.current[`${selProb.id}:${language}`];
+    const useFiascode = isAdmin || starter !== "";
+    const initialCode = savedDraft !== undefined ? savedDraft : starter;
 
     setSelectedIndex(index);
-    setOGCode(rawBase);
+    setOGCode(starter);
     setFiascode(useFiascode);
     setCode(initialCode);
     setInput("");
@@ -313,8 +337,33 @@ export default function CodeEditorPage() {
     setLeftTab("problem");
     setSimilarityScore(100);
     setIsSubmitDisabled(false);
-    setLanguage("py");
     setSidebarOpen(false);
+  };
+
+  const handleLanguageChange = (newLang: string) => {
+    if (selectedIndex !== null && filteredProblems[selectedIndex]) {
+      const prob = filteredProblems[selectedIndex];
+      draftsRef.current[`${prob.id}:${language}`] = code;
+      const starter = getStarterCode(prob, newLang);
+      const savedDraft = draftsRef.current[`${prob.id}:${newLang}`];
+      setOGCode(starter);
+      setCode(savedDraft !== undefined ? savedDraft : starter);
+    } else {
+      setCode(LANGUAGE_BOILERPLATES[newLang] || "");
+    }
+    setLanguage(newLang);
+  };
+
+  const handleResetCode = () => {
+    if (selectedIndex !== null && filteredProblems[selectedIndex]) {
+      const prob = filteredProblems[selectedIndex];
+      const starter = getStarterCode(prob, language);
+      delete draftsRef.current[`${prob.id}:${language}`];
+      setOGCode(starter);
+      setCode(starter);
+    } else {
+      setCode(LANGUAGE_BOILERPLATES[language] || "");
+    }
   };
 
   const normalizeCodeForSubmit = (source: string): string =>
@@ -380,15 +429,17 @@ export default function CodeEditorPage() {
   // Run handler
   const handleRun = async () => {
     if (selectedIndex === null || executionLockRef.current) return;
+    const prob = filteredProblems[selectedIndex];
     const langMap: Record<string, string> = { py: "py", python: "py", java: "java", cpp: "cpp", "c++": "cpp" };
     const lang = langMap[language.toLowerCase()] || "py";
+    const runInput = input.trim() !== "" ? input : (prob.testcases?.[0]?.input || "");
 
     executionLockRef.current = true;
     setIsRunning(true);
     setConsoleTab("output");
     setConsoleCollapsed(false);
     try {
-      const response = await runCode(lang, code, input);
+      const response = await runCode(lang, code, runInput, prob.id);
       const baseMsg = response.output ?? response.error ?? "Unknown error";
       setOutput(response.detail ? `${baseMsg}\n\n${response.detail}` : baseMsg);
       setOutputStatus(response.success ? "success" : "error");
@@ -587,6 +638,8 @@ export default function CodeEditorPage() {
               fiascode={fiascode}
               language={language}
               setLanguage={setLanguage}
+              onLanguageChange={handleLanguageChange}
+              onResetCode={handleResetCode}
               similarityScore={similarityScore}
               constraintLimit={activeProblem?.constraintLimit || 0}
               isSubmitDisabled={isSubmitDisabled}

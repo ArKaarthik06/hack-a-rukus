@@ -34,11 +34,11 @@ export async function submitCode(
 }
 
 // Run code without submission (for instant feedback or code execution)
-export async function runCode(lang: string, code: string, input = "") {
+export async function runCode(lang: string, code: string, input = "", problemId?: string) {
   const res = await authFetch(`${COMPILER_API_BASE}/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ lang, code, input }),
+    body: JSON.stringify({ lang, code, input, problemId }),
   });
   if (!res.ok) {
     throw await parseErrorResponse(res, "Execution failed");

@@ -13,8 +13,11 @@ export const createProblem = async (req, res) => {
 
 function sanitizeProblemForRole(problemDoc, isAdmin) {
   const obj = problemDoc.toObject ? problemDoc.toObject() : { ...problemDoc };
-  if (!isAdmin && Array.isArray(obj.testcases)) {
-    obj.testcases = obj.testcases.slice(0, 2);
+  if (!isAdmin) {
+    delete obj.drivers;
+    if (Array.isArray(obj.testcases)) {
+      obj.testcases = obj.testcases.slice(0, 2);
+    }
   }
   return obj;
 }

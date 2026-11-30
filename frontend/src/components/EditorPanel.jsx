@@ -14,6 +14,8 @@ export default function EditorPanel({
   fiascode,
   language,
   setLanguage,
+  onLanguageChange,
+  onResetCode,
   similarityScore,
   constraintLimit = 0,
   isSubmitDisabled,
@@ -79,6 +81,10 @@ export default function EditorPanel({
 
   const handleLanguageChange = (e) => {
     const newLang = e.target.value;
+    if (onLanguageChange) {
+      onLanguageChange(newLang);
+      return;
+    }
     setLanguage(newLang);
     if (fiascode === false) {
       setCode(LANGUAGE_BOILERPLATES[newLang] || "");
@@ -92,6 +98,10 @@ export default function EditorPanel({
   };
 
   const handleReset = () => {
+    if (onResetCode) {
+      onResetCode();
+      return;
+    }
     if (fiascode && OGcode) {
       setCode(OGcode);
     } else {

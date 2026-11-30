@@ -42,17 +42,24 @@ async function seedDefaultAccounts() {
 }
 
 async function seedDefaultContestIfEmpty() {
-    const contestCount = await Contest.countDocuments();
-    if (contestCount > 0) return;
-
     const sampleProblems = [
         {
             id: 'sum-of-two-numbers',
             title: 'Sum of Two Numbers',
             description:
-                'Given two space-separated integers a and b on a single line, print their sum (a + b).\n\nInput:\nTwo integers a and b.\n\nOutput:\nA single integer representing a + b.',
+                'Given two integers a and b, return their sum (a + b).\n\nImplement the function in Solution without reading from stdin or printing output.\n\nExample 1:\nInput: 2 3\nOutput: 5\n\nExample 2:\nInput: -4 10\nOutput: 6',
             score: 100,
-            codeBase: 'a, b = map(int, input().split())\n# Print the sum of a and b\n',
+            codeBase: 'class Solution:\n    def sumTwo(self, a: int, b: int) -> int:\n        # Write your code here\n        pass\n',
+            boilerplates: {
+                py: 'class Solution:\n    def sumTwo(self, a: int, b: int) -> int:\n        # Write your code here\n        pass\n',
+                cpp: 'class Solution {\npublic:\n    long long sumTwo(long long a, long long b) {\n        // Write your code here\n        return 0;\n    }\n};\n',
+                java: 'class Solution {\n    public long sumTwo(long a, long b) {\n        // Write your code here\n        return 0;\n    }\n}\n',
+            },
+            drivers: {
+                py: 'import sys\nfrom typing import *\n\n{{USER_CODE}}\n\nif __name__ == "__main__":\n    data = sys.stdin.read().strip().split()\n    a, b = int(data[0]), int(data[1])\n    print(Solution().sumTwo(a, b))\n',
+                cpp: '#include <bits/stdc++.h>\nusing namespace std;\n\n{{USER_CODE}}\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    long long a, b;\n    if (cin >> a >> b) {\n        Solution sol;\n        cout << sol.sumTwo(a, b);\n    }\n    return 0;\n}\n',
+                java: 'import java.util.*;\n\n{{USER_CODE}}\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        if (sc.hasNextLong()) {\n            long a = sc.nextLong();\n            long b = sc.nextLong();\n            Solution sol = new Solution();\n            System.out.print(sol.sumTwo(a, b));\n        }\n    }\n}\n',
+            },
             testcases: [
                 { input: '2 3', output: '5' },
                 { input: '-4 10', output: '6' },
@@ -64,25 +71,52 @@ async function seedDefaultContestIfEmpty() {
             id: 'palindrome-check',
             title: 'Palindrome Check',
             description:
-                'Given a single lowercase string s, print YES if s is a palindrome (reads the same forwards and backwards), otherwise print NO.\n\nInput:\nA single string s.\n\nOutput:\nYES or NO.',
+                'Given a lowercase string s, return true if s is a palindrome (reads the same forwards and backwards), otherwise return false.\n\nImplement the function in Solution without reading from stdin or printing output.\n\nExample 1:\nInput: racecar\nOutput: true\n\nExample 2:\nInput: hello\nOutput: false',
             score: 100,
-            codeBase: 's = input().strip()\n# Print YES if s is a palindrome, else NO\n',
+            codeBase: 'class Solution:\n    def isPalindrome(self, s: str) -> bool:\n        # Write your code here\n        pass\n',
+            boilerplates: {
+                py: 'class Solution:\n    def isPalindrome(self, s: str) -> bool:\n        # Write your code here\n        pass\n',
+                cpp: 'class Solution {\npublic:\n    bool isPalindrome(string s) {\n        // Write your code here\n        return false;\n    }\n};\n',
+                java: 'class Solution {\n    public boolean isPalindrome(String s) {\n        // Write your code here\n        return false;\n    }\n}\n',
+            },
+            drivers: {
+                py: 'import sys\nfrom typing import *\n\n{{USER_CODE}}\n\nif __name__ == "__main__":\n    s = sys.stdin.read().strip()\n    res = Solution().isPalindrome(s)\n    print("true" if res else "false")\n',
+                cpp: '#include <bits/stdc++.h>\nusing namespace std;\n\n{{USER_CODE}}\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    string s;\n    if (cin >> s) {\n        Solution sol;\n        cout << (sol.isPalindrome(s) ? "true" : "false");\n    }\n    return 0;\n}\n',
+                java: 'import java.util.*;\n\n{{USER_CODE}}\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        String s = sc.hasNext() ? sc.next() : "";\n        Solution sol = new Solution();\n        System.out.print(sol.isPalindrome(s) ? "true" : "false");\n    }\n}\n',
+            },
             testcases: [
-                { input: 'racecar', output: 'YES' },
-                { input: 'hello', output: 'NO' },
-                { input: 'madam', output: 'YES' },
+                { input: 'racecar', output: 'true' },
+                { input: 'hello', output: 'false' },
+                { input: 'madam', output: 'true' },
             ],
             constraintLimit: 0,
         },
     ];
 
     for (const prob of sampleProblems) {
-        await Problem.findOneAndUpdate(
-            { id: prob.id },
-            { $setOnInsert: prob },
-            { upsert: true }
-        );
+        const existing = await Problem.findOne({ id: prob.id }).lean();
+        if (!existing) {
+            await Problem.create(prob);
+        } else if (!existing.drivers?.py) {
+            // Upgrade legacy stdin/stdout sample problems to LeetCode-style once
+            await Problem.updateOne(
+                { id: prob.id },
+                {
+                    $set: {
+                        description: prob.description,
+                        codeBase: prob.codeBase,
+                        boilerplates: prob.boilerplates,
+                        drivers: prob.drivers,
+                        testcases: prob.testcases,
+                    },
+                }
+            );
+            console.log(`Upgraded sample problem to LeetCode style: ${prob.id}`);
+        }
     }
+
+    const contestCount = await Contest.countDocuments();
+    if (contestCount > 0) return;
 
     const now = Date.now();
     await Contest.create({
